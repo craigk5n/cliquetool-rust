@@ -53,7 +53,11 @@ listed separately. The number found in the sample data:
 
 | Data (minimum size) | 1 pass | `-passes 0` | `-exact` |
 | --- | ---: | ---: | ---: |
-| Basketball (8) | 40 | 41 | 41 |
+| Basketball 2017-18 (8) | 40 | 41 | 41 |
+| Basketball 2018-19 (8) | 33 | 33 | 33 |
+| Soccer (8) | 28 | 28 | 28 |
+| World Cup qualifiers (4) | 30 | 30 | 30 |
+| Subcommittees (5) | 300 | 1,059 | 5,724 |
 | Football (5) | 249 | 379 | 381 |
 | Co-authors (5) | 5,215 | 5,953 | 6,460 |
 
@@ -122,10 +126,10 @@ graph analysis tools.  However, as a college sports fan,
 the basketball and football schedules are a more fun
 challenge.
 
-### NCAA Basketball Schedule for 2018-2019
+### NCAA Basketball Schedule for 2017-2018
 
 This data set is the complete schedule of NCAA basketball
-games for the 2018-19 season.  From this data set you should be able to
+games for the 2017-18 season.  From this data set you should be able to
 determine the conference membership since each team plays
 every other team in the same conference at least once (typically twice).
 And no team that is not a member of a conference plays all teams in
@@ -134,7 +138,58 @@ within the data will find all the conferences.
 The data file is in the
 [testdata](testdata/) subdirectory
 as [2018_NCAAB.csv](testdata/2018_NCAAB.csv).
-The original source of this schedule was not recorded.
+The original source of this schedule was not recorded. Three schools are listed
+under two names: Mississippi State (also "Miss State"), SIU Edwardsville ("SIUE")
+and South Carolina Upstate ("USC Upstate").
+
+### NCAA Basketball Schedule for 2018-2019
+
+This is the next season, from a source that uses one name for each school. Every
+conference is a clique, and all 32 are found. The data file is
+[2019_NCAAB.csv](testdata/2019_NCAAB.csv), with 651 teams and 4,433 links.
+
+It was made from the 2019 schedule in
+[hoopR-mbb-data](https://github.com/sportsdataverse/hoopR-mbb-data) by
+SportsDataverse, which collects it from ESPN and releases it under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Only the names of the
+teams that played each other were kept, with repeat games removed.
+
+### Soccer Leagues for 2018-2019
+
+This has 28 soccer leagues, mostly European, with 565 teams and 4,659 links. As
+in college basketball, every team plays all the others in its league, so each
+league is a clique. The Champions League and the Austrian and German cups link
+teams from different leagues. The data file is
+[2019_soccer.csv](testdata/2019_soccer.csv).
+
+It was made from the 2018-19 season in
+[football.json](https://github.com/openfootball/football.json), which is released
+under CC0 1.0.
+
+### World Cup Qualifiers for 2018
+
+This small data set links national teams that met in qualifiers for the 2018 World
+Cup: 207 teams and 425 links. Most of the cliques are qualifying groups. The data
+file is [2018_world_cup_qualifiers.csv](testdata/2018_world_cup_qualifiers.csv).
+
+It was made from
+[international_results](https://github.com/martj42/international_results), which
+is released under CC0 1.0.
+
+### US Congress Subcommittees
+
+This links members of the US Congress who sat on the same subcommittee in
+December 2026: 510 members and 12,872 links. Each subcommittee is a clique, but
+members sit on several, so the cliques overlap heavily and one search pass misses
+most of them. The data file is
+[us_subcommittees.csv](testdata/us_subcommittees.csv).
+
+It was made from
+[congress-legislators](https://github.com/unitedstates/congress-legislators),
+which is released under CC0 1.0.
+
+[open_data.py](testdata/open_data.py) made these four files, and describes how to
+make them again or use other seasons.
 
 ### NCAA Football Schedule for 2002
 
@@ -180,9 +235,13 @@ There is some useful data for finding the max clique in the following data sets:
 ## License
 
 The code is released under the [Apache License 2.0](LICENSE). That license does
-not cover the sample data. The co-author data comes from dblp, which is released
-under CC0 1.0. No license was found for the football schedule, and the source of
-the basketball schedule is unknown. Both list only which teams played each other.
+not cover the sample data:
+
+- The co-author, soccer, World Cup and Congress data come from sources released
+  under CC0 1.0.
+- The 2018-19 basketball schedule comes from a source released under CC BY 4.0.
+- No license was found for the football schedule, and the source of the 2017-18
+  basketball schedule is unknown. Both list only which teams played each other.
 
 ## Background Reading
 - [Graph_theory](https://en.wikipedia.org/wiki/Graph_theory)

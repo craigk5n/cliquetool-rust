@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const BASKETBALL: &str = "testdata/2018_NCAAB.csv";
+const BASKETBALL_2019: &str = "testdata/2019_NCAAB.csv";
+const SOCCER: &str = "testdata/2019_soccer.csv";
+const QUALIFIERS: &str = "testdata/2018_world_cup_qualifiers.csv";
+const SUBCOMMITTEES: &str = "testdata/us_subcommittees.csv";
 const FOOTBALL: &str = "testdata/2002_NCAAF.csv";
 const COAUTHORS: &str = "testdata/dblp_systems.csv";
 const FOOTBALL_PARAMS: &str = "testdata/2002_NCAAF-params.txt";
@@ -280,6 +284,10 @@ fn exact_finds_every_clique_in_the_sample_data() {
     // The counts were confirmed with a separate implementation.
     for (data, min_size, count, largest) in [
         (BASKETBALL, "8", 41, 15),
+        (BASKETBALL_2019, "8", 33, 15),
+        (SOCCER, "8", 28, 26),
+        (QUALIFIERS, "4", 30, 10),
+        (SUBCOMMITTEES, "5", 5724, 50),
         (FOOTBALL, "5", 381, 11),
         (COAUTHORS, "5", 6460, 76),
     ] {
