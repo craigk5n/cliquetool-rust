@@ -134,13 +134,20 @@ within the data will find all the conferences.
 The data file is in the
 [testdata](testdata/) subdirectory
 as [2018_NCAAB.csv](testdata/2018_NCAAB.csv).
+The original source of this schedule was not recorded.
 
 ### NCAA Football Schedule for 2002
 
-The original data can be found
-[here](http://www.phys.utk.edu/sorensen/cfr/cfr/Output/2002/CF_2002_Ascii_Games.txt).
-You can check the results against the actual conference membership
-[here](http://www.phys.utk.edu/sorensen/cfr/cfr/Output/2002/CF_2002_Conferences.html).
+This data set came from
+[Soren Sorensen's college football rankings](http://sorensen.info/rankings/Sorensen%20Rankings%20Home%20Page.html),
+which credit [Peter Wolfe](https://wolferatings.com/) as the main source of
+results for 2000 to 2024. The text file it was made from is no longer at its
+original address. The site now has a
+[CSV file of the 2002 games](http://sorensen.info/rankings/CF_Output/2002/CF_2002_List_Game.csv),
+which is similar but not identical: some teams are named differently.
+You can check the results against the
+[actual conference membership](http://sorensen.info/rankings/CF_Output/2002/CF_2002_Conferences.html).
+The data file is [2002_NCAAF.csv](testdata/2002_NCAAF.csv).
 
 The full report is [here](doc/2002_NCAAF_report.md).
 
@@ -169,6 +176,13 @@ python3 testdata/dblp_coauthors.py dblp-2026-11-01.xml.gz 1967 2024 \
 
 There is some useful data for finding the max clique in the following data sets:
 - [DIMACS benchmark set](https://iridia.ulb.ac.be/~fmascia/maximum_clique/DIMACS-benchmark)
+
+## License
+
+The code is released under the [Apache License 2.0](LICENSE). That license does
+not cover the sample data. The co-author data comes from dblp, which is released
+under CC0 1.0. No license was found for the football schedule, and the source of
+the basketball schedule is unknown. Both list only which teams played each other.
 
 ## Background Reading
 - [Graph_theory](https://en.wikipedia.org/wiki/Graph_theory)
