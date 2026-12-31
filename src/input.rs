@@ -125,19 +125,42 @@ fn read_lines(path: &Path) -> Result<Vec<String>> {
 /// Split a line into fields. Each line is parsed separately so that a stray
 /// quote cannot affect the lines after it.
 fn split_csv_line(line: &str) -> Vec<String> {
-    if line.contains('"') && line.matches('"').count() % 2 == 0 {
-        let mut reader = csv::ReaderBuilder::new()
-            .has_headers(false)
-            .trim(csv::Trim::All)
-            .buffer_capacity(line.len())
-            .from_reader(line.as_bytes());
-        if let Some(Ok(record)) = reader.records().next() {
-            return record.iter().map(str::to_owned).collect();
-        }
-    }
+    split_simple_line(line)
+        .or_else(|| split_quoted_line(line))
+        .unwrap_or_else(|| {
+            line.split(',')
+                .map(|field| field.trim().trim_matches('"').to_owned())
+                .collect()
+        })
+}
+
+/// Split a line whose fields are each unquoted or plainly quoted, or return
+/// `None` if it needs the full CSV parser, which is slow to set up per line.
+fn split_simple_line(line: &str) -> Option<Vec<String>> {
     line.split(',')
-        .map(|field| field.trim().trim_matches('"').to_owned())
+        .map(|field| {
+            let text = field
+                .strip_prefix('"')
+                .and_then(|rest| rest.strip_suffix('"'))
+                .unwrap_or(field);
+            (!text.contains('"')).then(|| text.trim().to_owned())
+        })
         .collect()
+}
+
+/// Split a line using the full CSV rules, or return `None` if its quotes are
+/// unbalanced.
+fn split_quoted_line(line: &str) -> Option<Vec<String>> {
+    if line.matches('"').count() % 2 != 0 {
+        return None;
+    }
+    let mut reader = csv::ReaderBuilder::new()
+        .has_headers(false)
+        .trim(csv::Trim::All)
+        .buffer_capacity(line.len())
+        .from_reader(line.as_bytes());
+    let record = reader.records().next()?.ok()?;
+    Some(record.iter().map(str::to_owned).collect())
 }
 
 /// Returns false unless there are exactly two names.
@@ -178,5 +201,30 @@ mod tests {
         ] {
             assert_eq!(split_csv_line(line), fields, "{line}");
         }
+    }
+
+    #[test]
+    fn simple_lines_split_the_same_as_with_the_full_parser() {
+        for line in [
+            "a,b",
+            r#""a","b""#,
+            r#""a b",c"#,
+            r#"" a ", b "#,
+            r#""",b"#,
+            r#""a","b","c""#,
+        ] {
+            let simple = split_simple_line(line);
+            assert!(simple.is_some(), "{line}");
+            assert_eq!(simple, split_quoted_line(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn unusual_lines_are_left_to_the_full_parser() {
+        for line in [r#""a, b",c"#, r#""a ""x""",b"#, r#""a,b"#, r#"a, "b""#] {
+            assert_eq!(split_simple_line(line), None, "{line}");
+        }
+        assert_eq!(split_csv_line(r#""a, b",c"#), ["a, b", "c"]);
+        assert_eq!(split_csv_line(r#""a ""x""",b"#), [r#"a "x""#, "b"]);
     }
 }
