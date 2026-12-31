@@ -6,6 +6,7 @@ use std::process::{Command, Output};
 
 const BASKETBALL: &str = "testdata/2018_NCAAB.csv";
 const FOOTBALL: &str = "testdata/2002_NCAAF.csv";
+const COAUTHORS: &str = "testdata/dblp_systems.csv";
 const FOOTBALL_PARAMS: &str = "testdata/2002_NCAAF-params.txt";
 
 /// A directory for one test's files.
@@ -270,4 +271,50 @@ fn latin_1_files_are_read() {
 
     std::fs::write(&input, b"c Jos\xe9\ne 1 2\n").unwrap();
     assert!(stderr(&run_ok(&["-dimacs", &input])).contains("Loaded 2 nodes"));
+}
+
+#[test]
+fn exact_finds_every_clique_in_the_sample_data() {
+    let work = Workspace::new("exact");
+    let csv = work.path("cliques.csv");
+    // The counts were confirmed with a separate implementation.
+    for (data, min_size, count, largest) in [
+        (BASKETBALL, "8", 41, 15),
+        (FOOTBALL, "5", 381, 11),
+        (COAUTHORS, "5", 6460, 76),
+    ] {
+        run_ok(&[
+            "-i",
+            data,
+            "-minsize",
+            min_size,
+            "-exact",
+            // Has no effect with -exact.
+            "-passes",
+            "2",
+            "-find",
+            "-writecsv",
+            &csv,
+        ]);
+        let groups = cliquetool::read_groups(Path::new(&csv), &graph(data)).unwrap();
+        assert_eq!((groups.len(), groups[0].len()), (count, largest), "{data}");
+    }
+}
+
+#[test]
+fn exact_affects_only_a_later_find() {
+    let work = Workspace::new("exact-order");
+    let csv = work.path("cliques.csv");
+    run_ok(&[
+        "-i",
+        FOOTBALL,
+        "-minsize",
+        "5",
+        "-find",
+        "-exact",
+        "-writecsv",
+        &csv,
+    ]);
+    let groups = cliquetool::read_groups(Path::new(&csv), &graph(FOOTBALL)).unwrap();
+    assert_eq!(groups.len(), 249);
 }

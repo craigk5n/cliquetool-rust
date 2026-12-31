@@ -7,7 +7,8 @@ see [what changed](#differences-from-the-go-version).
 
 This project does a number of things with an undirected graph loaded
 from a CSV file:
-- Find most of the cliques, usually including the maximum clique
+- Find most of the cliques, usually including the maximum clique, or all of
+  them
 - Build dense groups by adding highly connected nodes to the cliques, and
   merging groups that overlap
 - Report on the results, including the best candidates for enlarging each
@@ -43,15 +44,28 @@ target/release/cliquetool -i testdata/2002_NCAAF.csv \
 `make` builds the program and does this for both sports data sets. The results
 are in [doc](doc/). `make test` runs the tests and lints.
 
-A single search can miss cliques whose members all belong to other cliques. Use
-`-passes 0` before `-find` to repeat the search until nothing new turns up.
-Compared with an exhaustive search of the sample data:
+### Finding every clique
 
-| Data (minimum size) | Cliques | 1 pass | `-passes 0` |
+By default, `-find` can miss cliques whose members all belong to other cliques.
+Use `-passes 0` before it to repeat the search until nothing new turns up, or
+`-exact` to find every clique. Cliques that are part of a larger one are not
+listed separately. The number found in the sample data:
+
+| Data (minimum size) | 1 pass | `-passes 0` | `-exact` |
 | --- | ---: | ---: | ---: |
-| Basketball (8) | 41 | 40 | 41 |
-| Football (5) | 381 | 249 | 379 |
-| Co-authors (5) | 6,460 | 5,215 | 5,953 |
+| Basketball (8) | 40 | 41 | 41 |
+| Football (5) | 249 | 379 | 381 |
+| Co-authors (5) | 5,215 | 5,953 | 6,460 |
+
+`-exact` is also much faster for sparse graphs like these: under a second for
+the co-authors, rather than 17 seconds for one pass. However, a dense graph can
+have so many cliques that finding them all takes too long or runs out of memory.
+A random graph of 800 nodes with 30% of the possible links has 5.4 million of 5
+or more nodes.
+
+`-exact` finds only cliques of at least `-minsize`. The default search also
+keeps smaller ones it comes across, which `-build` then uses, so the two can
+lead to different groups.
 
 ### Group parameters
 
@@ -79,6 +93,9 @@ clique in a given graph is one of the fundamental
 [NP-hard](https://en.wikipedia.org/wiki/NP-hardness) problems.
 
 ## The Algorithm
+
+This describes the default search. `-exact` uses the
+[Bron-Kerbosch algorithm](https://en.wikipedia.org/wiki/Bron%E2%80%93Kerbosch_algorithm).
 
 I actually developed the algorithm for finding cliques on my own many
 years ago before realing this was a long-studied area of Computer Science.
@@ -178,6 +195,7 @@ above. These problems in the Go version are fixed:
 
 Other changes:
 
+- `-exact` is new.
 - Messages go to stderr, so `-verify -` writes only the report to stdout.
 - All options are checked before any are carried out.
 - Failing to write a file is an error, with a non-zero exit status.

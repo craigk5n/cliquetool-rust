@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 
 use crate::report::{self, Format, Order};
 use crate::{
-    build_groups, find_cliques, merge_groups, prune_groups, read_csv_graph, read_dimacs_graph,
-    read_groups, rename_groups, sort_by_size, write_groups, Graph, Group, GroupParams, Passes,
-    DEFAULT_MERGE_RATIO,
+    build_groups, find_all_cliques, find_cliques, merge_groups, prune_groups, read_csv_graph,
+    read_dimacs_graph, read_groups, rename_groups, sort_by_size, write_groups, Graph, Group,
+    GroupParams, Passes, DEFAULT_MERGE_RATIO,
 };
 
 const USAGE: &str = "\
@@ -28,6 +28,9 @@ Input:
 Settings:
   -minsize N             Smallest group to find, prune or write (default 3)
   -passes N              Search passes for -find; 0 repeats until done (default 1)
+  -exact                 Make -find find every clique not inside a larger one,
+                         ignoring -passes; fast for sparse graphs, but may
+                         never finish for dense ones
   -mergeparam RATIO      Overlap needed by -merge, up to 1.0 (default 0.6)
   -prefix NAME           Group name prefix for -rename (default cliquetool)
 
@@ -80,6 +83,7 @@ enum Action {
     Help,
     MinSize(usize),
     Passes(Passes),
+    Exact,
     Prefix(String),
     MergeRatio(f64),
     LoadCsv(PathBuf),
@@ -164,6 +168,7 @@ fn parse_action(name: &str, args: &mut impl Iterator<Item = OsString>) -> Result
             ..=0 => Passes::UntilDone,
             limit => Passes::AtMost(limit.try_into().unwrap_or(u32::MAX)),
         }),
+        "-exact" => Action::Exact,
         "-prefix" => Action::Prefix(parse_value(name, value("a string")?)?),
         "-i" | "-infile" => Action::LoadCsv(value("a filename")?.into()),
         "-loadgroupcsv" => Action::LoadGroups(value("a filename")?.into()),
@@ -206,6 +211,8 @@ fn parse_value<T: std::str::FromStr>(name: &str, value: OsString) -> Result<T> {
 struct Session {
     min_size: usize,
     passes: Passes,
+    /// Find every clique, whatever `passes` is.
+    exact: bool,
     prefix: String,
     merge_ratio: f64,
     format: Format,
@@ -222,6 +229,7 @@ impl Default for Session {
         Self {
             min_size: 3,
             passes: Passes::AtMost(1),
+            exact: false,
             prefix: "cliquetool".into(),
             merge_ratio: DEFAULT_MERGE_RATIO,
             format: Format::Markdown,
@@ -242,6 +250,7 @@ impl Session {
             Action::Version | Action::Help => {}
             Action::MinSize(size) => self.min_size = size,
             Action::Passes(passes) => self.passes = passes,
+            Action::Exact => self.exact = true,
             Action::Prefix(prefix) => self.prefix = prefix,
             Action::MergeRatio(ratio) => self.merge_ratio = ratio,
             Action::ReportFormat(format) => self.format = format,
@@ -251,7 +260,12 @@ impl Session {
             Action::LoadParams(path) => self.params = Some(GroupParams::read(&path)?),
             Action::LoadGroups(path) => self.load_groups(&path)?,
             Action::Find => {
-                let groups = find_cliques(self.graph("-find")?, self.min_size, self.passes);
+                let graph = self.graph("-find")?;
+                let groups = if self.exact {
+                    find_all_cliques(graph, self.min_size)
+                } else {
+                    find_cliques(graph, self.min_size, self.passes)
+                };
                 self.set_groups(groups);
             }
             Action::Build => {

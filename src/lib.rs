@@ -2,8 +2,8 @@
 //!
 //! The work is split into phases, normally run in this order:
 //!
-//! 1. **Find** ([`find_cliques`]): find cliques, i.e. groups in which every
-//!    node links to every other node.
+//! 1. **Find** ([`find_cliques`] or [`find_all_cliques`]): find cliques, i.e.
+//!    groups in which every node links to every other node.
 //! 2. **Build** ([`build_groups`]): grow each clique by adding nodes that link
 //!    to enough (but not all) of its members, as set by [`GroupParams`]. This
 //!    produces many overlapping groups.
@@ -17,6 +17,7 @@
 mod build;
 pub mod cli;
 mod error;
+mod exact;
 mod expand;
 mod find;
 mod graph;
@@ -33,6 +34,7 @@ mod test_support;
 
 pub use build::build_groups;
 pub use error::{Error, Result};
+pub use exact::find_all_cliques;
 pub use find::{find_cliques, Passes};
 pub use graph::{Graph, NodeId};
 pub use group::{remove_subsets, rename_groups, sort_by_size, Group};
