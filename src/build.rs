@@ -11,7 +11,7 @@ use crate::{Graph, Group, GroupParams};
 pub fn build_groups(graph: &Graph, groups: Vec<Group>, params: &GroupParams) -> Vec<Group> {
     log::debug!("Building groups...");
     let groups = sort_by_size(groups);
-    let mut progress = Progress::new(groups.len());
+    let progress = Progress::new(groups.len());
     let mut built: Vec<Group> = Vec::new();
     for group in groups {
         log::debug!("Building group {} (size={})", group.name, group.len());

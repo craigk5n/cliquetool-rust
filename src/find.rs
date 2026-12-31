@@ -32,7 +32,7 @@ pub fn find_cliques(graph: &Graph, min_size: usize, passes: Passes) -> Vec<Group
 /// Grow a clique from every link of every node that could be in a clique of
 /// `min_size`.
 fn search_all_links(graph: &Graph, min_size: usize) -> Vec<Group> {
-    let mut progress = Progress::new(graph.len());
+    let progress = Progress::new(graph.len());
     let mut found: Vec<Group> = Vec::new();
     for id in graph.node_ids() {
         // Each member of a clique of size n has at least n-1 links.
@@ -94,7 +94,7 @@ fn recheck_groups(graph: &Graph, groups: Vec<Group>, start: usize, pass: u32) ->
     log::debug!("{} groups to recheck", to_check.len());
 
     let before = groups.len();
-    let mut progress = Progress::new(to_check.len());
+    let progress = Progress::new(to_check.len());
     let mut found = groups;
     for members in &to_check {
         recheck_group(graph, members, &mut found);

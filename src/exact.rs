@@ -1,5 +1,7 @@
 //! Finding every clique, using the Bron-Kerbosch algorithm.
 
+use rayon::prelude::*;
+
 use crate::group::{rename_groups, sort_by_size};
 use crate::progress::Progress;
 use crate::{Graph, Group, NodeId};
@@ -11,6 +13,8 @@ use crate::{Graph, Group, NodeId};
 /// exponentially with the number of links though, so a dense graph may take
 /// too long or need too much memory; [`find_cliques`](crate::find_cliques) may
 /// cope better.
+///
+/// The search uses all processors, but the result is always in the same order.
 pub fn find_all_cliques(graph: &Graph, min_size: usize) -> Vec<Group> {
     log::info!("Finding all complete groups...");
     let order = fewest_links_first(graph);
@@ -19,27 +23,29 @@ pub fn find_all_cliques(graph: &Graph, min_size: usize) -> Vec<Group> {
         position[id] = i;
     }
 
-    let mut search = Search {
-        graph,
-        min_size: min_size.max(2),
-        clique: Vec::new(),
-        found: Vec::new(),
-    };
-    let mut progress = Progress::new(order.len());
-    for &id in &order {
-        // Each clique is found from whichever member comes first in the order.
-        let (later, earlier) = graph
-            .links(id)
-            .iter()
-            .partition(|&&linked| position[linked] > position[id]);
-        search.clique.push(id);
-        search.extend(later, earlier);
-        search.clique.pop();
-        progress.step();
-    }
+    let progress = Progress::new(order.len());
+    let found: Vec<Group> = order
+        .par_iter()
+        .flat_map_iter(|&id| {
+            // Each clique is found from whichever member comes first in the order.
+            let (later, earlier) = graph
+                .links(id)
+                .iter()
+                .partition(|&&linked| position[linked] > position[id]);
+            let mut search = Search {
+                graph,
+                min_size: min_size.max(2),
+                clique: vec![id],
+                found: Vec::new(),
+            };
+            search.run(later, earlier);
+            progress.step();
+            search.found
+        })
+        .collect();
     progress.finish("Find");
-    log::debug!("Found {} groups", search.found.len());
-    rename_groups(sort_by_size(search.found), "cliquetoolDense")
+    log::debug!("Found {} groups", found.len());
+    rename_groups(sort_by_size(found), "cliquetoolDense")
 }
 
 /// Order nodes by repeatedly taking the one with the fewest links to those not
@@ -77,6 +83,16 @@ fn fewest_links_first(graph: &Graph) -> Vec<NodeId> {
     order
 }
 
+/// The nodes that link to all of a clique, while finding the ways to grow it.
+struct Level {
+    /// Nodes in `untried` that are still to be added to the clique in turn.
+    to_try: std::vec::IntoIter<NodeId>,
+    untried: Vec<NodeId>,
+    /// Cliques that include any of these have already been found.
+    tried: Vec<NodeId>,
+}
+
+/// The search for the cliques found from one node.
 struct Search<'a> {
     graph: &'a Graph,
     min_size: usize,
@@ -86,34 +102,55 @@ struct Search<'a> {
 }
 
 impl Search<'_> {
-    /// Find every way of growing the current clique.
+    /// Find every way of growing the clique, given the nodes that link to it.
     ///
-    /// `untried` and `tried` are the nodes that link to all of it. Cliques that
-    /// include a node in `tried` have already been found.
-    fn extend(&mut self, mut untried: Vec<NodeId>, mut tried: Vec<NodeId>) {
+    /// This keeps its own stack of levels, one for each node added. Recursion
+    /// could overflow the small stack of a worker thread for a large clique.
+    fn run(&mut self, untried: Vec<NodeId>, tried: Vec<NodeId>) {
+        let mut levels: Vec<Level> = self.open_level(untried, tried).into_iter().collect();
+        while let Some(level) = levels.last_mut() {
+            let Some(id) = level.to_try.next() else {
+                levels.pop();
+                self.clique.pop();
+                continue;
+            };
+            let untried = self.linked(id, &level.untried);
+            let tried = self.linked(id, &level.tried);
+            level.untried.retain(|&other| other != id);
+            level.tried.push(id);
+            self.clique.push(id);
+            match self.open_level(untried, tried) {
+                Some(next) => levels.push(next),
+                None => {
+                    self.clique.pop();
+                }
+            }
+        }
+    }
+
+    /// Choose which nodes to add to the current clique. Returns `None` if there
+    /// is nothing to add, after recording the clique if it is complete.
+    fn open_level(&mut self, untried: Vec<NodeId>, tried: Vec<NodeId>) -> Option<Level> {
         if self.clique.len() + untried.len() < self.min_size {
-            return;
+            return None;
         }
         // A clique without the pivot or any node it is not linked to could
         // still have the pivot added, so only those need to be tried.
         let Some(pivot) = self.most_linked(&untried, &tried) else {
             // Cliques are named once all are found and sorted.
             self.found.push(Group::new("", self.clique.clone()));
-            return;
+            return None;
         };
         let to_try: Vec<NodeId> = untried
             .iter()
             .copied()
             .filter(|&id| !self.graph.are_linked(pivot, id))
             .collect();
-        for id in to_try {
-            let (next_untried, next_tried) = (self.linked(id, &untried), self.linked(id, &tried));
-            self.clique.push(id);
-            self.extend(next_untried, next_tried);
-            self.clique.pop();
-            untried.retain(|&other| other != id);
-            tried.push(id);
-        }
+        Some(Level {
+            to_try: to_try.into_iter(),
+            untried,
+            tried,
+        })
     }
 
     /// The node that links to the most of `untried`, or `None` if there are no
@@ -206,6 +243,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_number_of_threads_does_not_affect_the_result() {
+        let graph = random_graph(60, 40, &mut 7);
+        let find_with = |threads| {
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap()
+                .install(|| find_all_cliques(&graph, 3))
+        };
+        let expected = find_with(1);
+        assert!(expected.len() > 100);
+        for threads in [2, 4, 8] {
+            assert_eq!(find_with(threads), expected);
+        }
+    }
+
+    #[test]
+    fn a_large_clique_does_not_overflow_a_small_stack() {
+        let (graph, _) = graph_with_cliques(&[300]);
+        let found = rayon::ThreadPoolBuilder::new()
+            .num_threads(2)
+            .stack_size(64 * 1024)
+            .build()
+            .unwrap()
+            .install(|| find_all_cliques(&graph, 3));
+        assert_eq!(found.iter().map(Group::len).collect::<Vec<_>>(), [300]);
     }
 
     #[test]

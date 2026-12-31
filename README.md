@@ -63,6 +63,10 @@ have so many cliques that finding them all takes too long or runs out of memory.
 A random graph of 800 nodes with 30% of the possible links has 5.4 million of 5
 or more nodes.
 
+`-exact` uses all processors, and gives the same output however many there are.
+To leave some free for other work, set the environment variable
+`RAYON_NUM_THREADS` to the number of threads to use.
+
 `-exact` finds only cliques of at least `-minsize`. The default search also
 keeps smaller ones it comes across, which `-build` then uses, so the two can
 lead to different groups.

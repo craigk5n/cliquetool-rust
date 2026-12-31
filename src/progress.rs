@@ -1,13 +1,16 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const UPDATE_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Logs percent complete and estimated time remaining, at most once a second.
+/// Can be shared between threads.
 pub(crate) struct Progress {
     total: usize,
-    done: usize,
+    done: AtomicUsize,
     started: Instant,
-    updated: Instant,
+    updated: Mutex<Instant>,
 }
 
 impl Progress {
@@ -15,28 +18,36 @@ impl Progress {
         let now = Instant::now();
         Self {
             total,
-            done: 0,
+            done: AtomicUsize::new(0),
             started: now,
-            updated: now,
+            updated: Mutex::new(now),
         }
     }
 
     /// Record that one more item is complete.
-    pub fn step(&mut self) {
-        self.done += 1;
-        if self.updated.elapsed() < UPDATE_INTERVAL {
+    pub fn step(&self) {
+        let done = self.done.fetch_add(1, Ordering::Relaxed) + 1;
+        // Checking the time for each of millions of items would be slow.
+        if !done.is_multiple_of(self.total / 1000 + 1) {
             return;
         }
-        self.updated = Instant::now();
-        let remaining = self.total.saturating_sub(self.done);
+        // If another thread holds the lock, it is already doing this.
+        let Ok(mut updated) = self.updated.try_lock() else {
+            return;
+        };
+        if updated.elapsed() < UPDATE_INTERVAL {
+            return;
+        }
+        *updated = Instant::now();
+        let remaining = self.total.saturating_sub(done);
         let eta = self
             .started
             .elapsed()
-            .mul_f64(remaining as f64 / self.done as f64);
+            .mul_f64(remaining as f64 / done as f64);
         log::info!(
             "{}% ({} of {}) {} remaining",
-            100 * self.done / self.total.max(1),
-            self.done,
+            100 * done / self.total.max(1),
+            done,
             self.total,
             format_duration(eta)
         );

@@ -15,7 +15,7 @@ pub const DEFAULT_MERGE_RATIO: f64 = 0.6;
 pub fn merge_groups(groups: Vec<Group>, min_ratio: f64) -> Vec<Group> {
     log::debug!("Merging groups with {:.2}% overlap...", 100.0 * min_ratio);
     let originals = sort_by_size(groups);
-    let mut progress = Progress::new(originals.len());
+    let progress = Progress::new(originals.len());
     let mut absorbed: HashSet<usize> = HashSet::new();
     let mut merged: Vec<Group> = Vec::new();
     for start in 0..originals.len() {
