@@ -1,0 +1,19 @@
+[package]
+name = "cliquetool"
+version = "2.0.0"
+edition = "2021"
+description = "Find cliques in a graph, build dense groups from them, and report on the results"
+license = "Apache-2.0"
+repository = "https://github.com/craigk5n/cliquetool"
+
+[dependencies]
+csv = "1"
+log = { version = "0.4", features = ["std"] }
+thiserror = "2"
+
+[profile.release]
+lto = true
+
+# The end-to-end tests run full searches, which are slow without optimization.
+[profile.dev]
+opt-level = 1

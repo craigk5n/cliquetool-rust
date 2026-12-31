@@ -1,0 +1,166 @@
+# About Cliquetool
+
+Multi-purpose tool written in Rust for finding cliques within a graph,
+building dense groups from the cliques, and generating reports on the results.
+It is a rewrite of the [Go version](https://github.com/craigk5n/cliquetool);
+see [what changed](#differences-from-the-go-version).
+
+This project does a number of things with an undirected graph loaded
+from a CSV file:
+- Find most of the cliques, usually including the maximum clique
+- Build dense groups by adding highly connected nodes to the cliques, and
+  merging groups that overlap
+- Report on the results, including the best candidates for enlarging each
+  group into a slightly less connected one
+
+## Usage
+
+```
+cargo build --release
+target/release/cliquetool -help
+```
+
+Options are carried out **in the order given**, so a setting such as `-minsize`
+affects only what comes after it. For example, this finds all cliques of 5 or
+more football teams, builds them into dense groups, and saves the groups of 8 or
+more:
+
+```
+target/release/cliquetool -i testdata/2002_NCAAF.csv -minsize 5 -find -sort -rename \
+  -writecsv 2002_NCAAF-cliques.csv -param testdata/2002_NCAAF-params.txt \
+  -build -mergeparams 0.7 -merge -prune -prefix NCAAF_Conf_ \
+  -sort -rename \
+  -minsize 8 -writecsv 2002_NCAAF-build-groups.csv
+```
+
+And this creates a report from them:
+
+```
+target/release/cliquetool -i testdata/2002_NCAAF.csv \
+  -loadgroupcsv 2002_NCAAF-build-groups.csv -verify doc/2002_NCAAF_report.md
+```
+
+`make` builds the program and does this for both sample data sets. The results
+are in [doc](doc/). `make test` runs the tests and lints.
+
+A single search can miss cliques whose members all belong to other cliques. Use
+`-passes 0` before `-find` to repeat the search until nothing new turns up.
+Compared with an exhaustive search of the sample data:
+
+| Data (minimum size) | Cliques | 1 pass | `-passes 0` |
+| --- | ---: | ---: | ---: |
+| Basketball (8) | 41 | 40 | 41 |
+| Football (5) | 381 | 249 | 379 |
+
+### Group parameters
+
+`-build` and `-prune` need a file giving how connected each member of a group
+must be. Each line has a group size, and either the fraction of the group (up
+to 1.0) or the number of members (above 1.0) that a node must link to. Groups
+larger than any listed use the fraction for the largest. See
+[2002_NCAAF-params.txt](testdata/2002_NCAAF-params.txt).
+
+## Terminology
+
+In the source code, "node" and "link" are used rather than the more common
+(at least in CS graph theory) vertex and edge.  The terms "group" is
+used the code to refer to a graph.
+A "group of nodes conected by links" is the same
+as a "graph of vertices connected by edges"
+
+## What is the maximum clique
+A clique in a graph is a set of nodes, where every node
+in this set is adjacent (connected) to every other in the set.
+In other words, each node in this max clique set is connected to every other
+node.
+Finding the size of a maximum
+clique in a given graph is one of the fundamental
+[NP-hard](https://en.wikipedia.org/wiki/NP-hardness) problems.
+
+## The Algorithm
+
+I actually developed the algorithm for finding cliques on my own many
+years ago before realing this was a long-studied area of Computer Science.
+A coworker pointed out some of the research around graph theory and
+I realized I reinvented something very similar to what others had
+already done.
+
+This is a
+["branch and bound"](https://www.geeksforgeeks.org/branch-and-bound-algorithm/)
+solution to the Maximum Clique.  It works well for sparsely connected data.
+It runs pretty fast on some of the included test data, but it will slow to
+a crawl on some of the highly-connected DIMACS data below (like many similar
+algorithms).
+
+## Data
+
+Included in this repo are a few sample data sets.
+The DIMACS data is what is traditionally used to evaluate
+graph analysis tools.  However, as a college sports fan,
+the basketball and football schedules are a more fun
+challenge.
+
+### NCAA Basketball Schedule for 2018-2019
+
+This data set is the complete schedule of NCAA basketball
+games for the 2018-19 season.  From this data set you should be able to
+determine the conference membership since each team plays
+every other team in the same conference at least once (typically twice).
+And no team that is not a member of a conference plays all teams in
+that conference.  This is a simple example where finding all the cliques
+within the data will find all the conferences.
+The data file is in the
+[testdata](testdata/) subdirectory
+as [2018_NCAAB.csv](testdata/2018_NCAAB.csv).
+
+### NCAA Football Schedule for 2002
+
+The original data can be found
+[here](http://www.phys.utk.edu/sorensen/cfr/cfr/Output/2002/CF_2002_Ascii_Games.txt).
+You can check the results against the actual conference membership
+[here](http://www.phys.utk.edu/sorensen/cfr/cfr/Output/2002/CF_2002_Conferences.html).
+
+The full report is [here](doc/2002_NCAAF_report.md).
+
+### DIMACS Benchmark Set
+
+There is some useful data for finding the max clique in the following data sets:
+- [DIMACS benchmark set](https://iridia.ulb.ac.be/~fmascia/maximum_clique/DIMACS-benchmark)
+
+## Background Reading
+- [Graph_theory](https://en.wikipedia.org/wiki/Graph_theory)
+- [Graph Theory - Fundamentals](https://www.tutorialspoint.com/graph_theory/graph_theory_fundamentals.htm)
+- [Dense Graph](https://en.wikipedia.org/wiki/Dense_graph)
+
+## Differences from the Go version
+
+The options are the same, and so are the 39 football groups found by the example
+above. These problems in the Go version are fixed:
+
+- **`-merge` had no effect.** It now merges groups.
+- **`-passes` crashed** with any value but 1 if used before `-find`. It also
+  rechecked the wrong groups.
+- `-find` missed cliques of exactly `-minsize` nodes that had no outside links.
+- `-loadgroupcsv` gave each group the name of the next one.
+- `-prune` skipped some groups, and dropped all copies of a group if pruning
+  made several identical.
+- Group parameters: `10 0.8` required 9 links rather than 8 because of rounding.
+  Sizes above the largest listed used its number of links, not its density.
+- Reports never listed related groups, left out nodes in the highest number of
+  groups, and put the groups of least concern first with `-reportbyconcern`.
+  Their HTML was malformed and names were not escaped.
+- `-build` could give several groups the same name.
+- "Wrote N groups" gave the number of members.
+- Empty names in input files, and options such as `-sort` used before there were
+  any groups, caused a crash.
+
+Other changes:
+
+- Messages go to stderr, so `-verify -` writes only the report to stdout.
+- All options are checked before any are carried out.
+- Failing to write a file is an error, with a non-zero exit status.
+- Input that is not UTF-8 is read as Latin-1. Output is always UTF-8.
+- Names containing commas are supported if quoted. Spaces around names, and
+  links from a node to itself, are ignored.
+- Groups of the same size may be in a different order, and so have different
+  numbers after `-rename`.
