@@ -40,7 +40,7 @@ target/release/cliquetool -i testdata/2002_NCAAF.csv \
   -loadgroupcsv 2002_NCAAF-build-groups.csv -verify doc/2002_NCAAF_report.md
 ```
 
-`make` builds the program and does this for both sample data sets. The results
+`make` builds the program and does this for both sports data sets. The results
 are in [doc](doc/). `make test` runs the tests and lints.
 
 A single search can miss cliques whose members all belong to other cliques. Use
@@ -51,6 +51,7 @@ Compared with an exhaustive search of the sample data:
 | --- | ---: | ---: | ---: |
 | Basketball (8) | 41 | 40 | 41 |
 | Football (5) | 381 | 249 | 379 |
+| Co-authors (5) | 6,460 | 5,215 | 5,953 |
 
 ### Group parameters
 
@@ -121,6 +122,27 @@ You can check the results against the actual conference membership
 [here](http://www.phys.utk.edu/sorensen/cfr/cfr/Output/2002/CF_2002_Conferences.html).
 
 The full report is [here](doc/2002_NCAAF_report.md).
+
+### Computer Systems Co-authors
+
+This larger data set links people who wrote a paper together at one of eight
+computer systems conferences (SOSP, OSDI, NSDI, SIGCOMM, ASPLOS, ISCA, MICRO
+and HPCA) up to 2024. It has 25,228 people and 139,818 links. All the authors
+of a paper form a clique, so there are many to find. People are numbered
+rather than named. The data file is
+[dblp_systems.csv](testdata/dblp_systems.csv).
+
+It was made from the
+[November 2026 snapshot](https://doi.org/10.4230/dblp.xml.2026-11-01) of the
+[dblp computer science bibliography](https://dblp.org), which is released under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). To make it again,
+or to choose other conferences and years, download the snapshot and run:
+
+```
+python3 testdata/dblp_coauthors.py dblp-2026-11-01.xml.gz 1967 2024 \
+  conf/sosp conf/osdi conf/nsdi conf/sigcomm conf/asplos conf/isca \
+  conf/micro conf/hpca > testdata/dblp_systems.csv
+```
 
 ### DIMACS Benchmark Set
 
