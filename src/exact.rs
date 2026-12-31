@@ -14,7 +14,7 @@ use crate::{Graph, Group, NodeId};
 /// too long or need too much memory; [`find_cliques`](crate::find_cliques) may
 /// cope better.
 ///
-/// The search uses all processors, but the result is always in the same order.
+/// The search uses all processors, but the result is always the same.
 pub fn find_all_cliques(graph: &Graph, min_size: usize) -> Vec<Group> {
     log::info!("Finding all complete groups...");
     let order = fewest_links_first(graph);
@@ -186,7 +186,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
-    use crate::test_support::{attach, graph_with_cliques, sorted};
+    use crate::test_support::{attach, graph_with_cliques, random_graph, sorted, with_threads};
 
     /// Check every subset of the nodes, for comparison.
     fn cliques_by_brute_force(graph: &Graph, min_size: usize) -> BTreeSet<Vec<NodeId>> {
@@ -211,23 +211,6 @@ mod tests {
             .collect()
     }
 
-    /// A graph with roughly `percent` of the possible links.
-    fn random_graph(size: usize, percent: u32, state: &mut u32) -> Graph {
-        let mut graph = Graph::new();
-        for i in 0..size {
-            graph.add_node(&i.to_string());
-        }
-        for a in 0..size {
-            for b in 0..a {
-                *state = state.wrapping_mul(1_103_515_245).wrapping_add(12345);
-                if (*state >> 16) % 100 < percent {
-                    graph.add_link(a, b);
-                }
-            }
-        }
-        graph
-    }
-
     #[test]
     fn finds_the_same_cliques_as_brute_force() {
         let mut state = 1;
@@ -248,13 +231,7 @@ mod tests {
     #[test]
     fn the_number_of_threads_does_not_affect_the_result() {
         let graph = random_graph(60, 40, &mut 7);
-        let find_with = |threads| {
-            rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap()
-                .install(|| find_all_cliques(&graph, 3))
-        };
+        let find_with = |threads| with_threads(threads, || find_all_cliques(&graph, 3));
         let expected = find_with(1);
         assert!(expected.len() > 100);
         for threads in [2, 4, 8] {

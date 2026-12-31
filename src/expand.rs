@@ -51,25 +51,24 @@ fn ranked_candidates(graph: &Graph, members: &[NodeId], min_links: usize) -> Vec
     ids
 }
 
+/// Add the best candidate to a clique, if there is one.
+pub(crate) fn add_best(graph: &Graph, mut clique: Vec<NodeId>) -> Vec<NodeId> {
+    clique.extend(best_candidate(graph, &clique));
+    clique
+}
+
 /// Grow a clique by repeatedly adding the best candidate until none is left.
-///
-/// Returns `None` once the clique is found to be part of a known group. This
-/// check keeps the search fast, but means some cliques can be missed.
-pub(crate) fn grow_clique(
-    graph: &Graph,
-    seed: Vec<NodeId>,
-    known: &[Group],
-) -> Option<Vec<NodeId>> {
-    let mut clique = seed;
-    let mut grew = false;
-    while let Some(&best) = ranked_candidates(graph, &clique, clique.len()).first() {
+pub(crate) fn add_all_best(graph: &Graph, mut clique: Vec<NodeId>) -> Vec<NodeId> {
+    while let Some(best) = best_candidate(graph, &clique) {
         clique.push(best);
-        grew = true;
-        if is_covered(known, &clique) {
-            return None;
-        }
     }
-    (grew || !is_covered(known, &clique)).then_some(clique)
+    clique
+}
+
+fn best_candidate(graph: &Graph, clique: &[NodeId]) -> Option<NodeId> {
+    ranked_candidates(graph, clique, clique.len())
+        .first()
+        .copied()
 }
 
 /// Every way of growing a group, following each eligible candidate in turn
@@ -148,11 +147,12 @@ mod tests {
     }
 
     #[test]
-    fn cliques_grow_until_complete_or_known() {
-        let (graph, groups) = graph_with_cliques(&[6]);
-        let clique = grow_clique(&graph, vec![0, 1], &[]).unwrap();
+    fn cliques_grow_until_complete() {
+        let (graph, _) = graph_with_cliques(&[6]);
+        assert_eq!(add_best(&graph, vec![0, 1]).len(), 3);
+        let clique = add_all_best(&graph, vec![0, 1]);
         assert_eq!(clique.len(), 6);
-        assert_eq!(grow_clique(&graph, vec![0, 1], &groups), None);
+        assert_eq!(add_best(&graph, clique.clone()), clique);
     }
 
     #[test]

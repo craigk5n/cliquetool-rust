@@ -22,6 +22,7 @@ mod expand;
 mod find;
 mod graph;
 mod group;
+mod grow;
 mod input;
 mod merge;
 mod params;

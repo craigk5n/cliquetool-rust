@@ -62,18 +62,38 @@ listed separately. The number found in the sample data:
 | Co-authors (5) | 5,215 | 5,953 | 6,460 |
 
 `-exact` is also much faster for sparse graphs like these: under a second for
-the co-authors, rather than 17 seconds for one pass. However, a dense graph can
+the co-authors, rather than 8 seconds for one pass. However, a dense graph can
 have so many cliques that finding them all takes too long or runs out of memory.
 A random graph of 800 nodes with 30% of the possible links has 5.4 million of 5
 or more nodes.
 
-`-exact` uses all processors, and gives the same output however many there are.
-To leave some free for other work, set the environment variable
-`RAYON_NUM_THREADS` to the number of threads to use.
+`-find` uses all processors, with or without `-exact`. To leave some free for
+other work, use `-t` before it to set the number of threads. The output is the
+same however many there are.
 
 `-exact` finds only cliques of at least `-minsize`. The default search also
 keeps smaller ones it comes across, which `-build` then uses, so the two can
 lead to different groups.
+
+### Performance
+
+Time to find the cliques of 5 or more in the co-author data, which has 25,228
+nodes and 139,818 links:
+
+| Version | 1 thread | 2 threads | 4 threads | Cliques found |
+| --- | ---: | ---: | ---: | ---: |
+| Go | 31.5 s | 28.2 s | 22.6 s | 5,151 to 5,168 |
+| Rust | 13.7 s | 10.2 s | 8.4 s | 5,215 |
+| Rust with `-exact` | | | 0.2 s | 6,460 |
+
+These are averages of two runs, including loading the data and writing the
+results, on a laptop processor with 2 cores and 4 hardware threads (Intel
+i5-7260U) that was also doing other work. Treat small differences as noise. The
+Go version was commit `cb4b8eb`. With more than one thread, the number it finds
+varies from run to run.
+
+Most of the gain from `-exact` is from using a better algorithm, not from the
+language.
 
 ### Group parameters
 
@@ -250,8 +270,8 @@ not cover the sample data:
 
 ## Differences from the Go version
 
-The options are the same, and so are the 39 football groups found by the example
-above. These problems in the Go version are fixed:
+The options are the same, apart from those below, and so are the 39 football
+groups found by the example above. These problems in the Go version are fixed:
 
 - **`-merge` had no effect.** It now merges groups.
 - **`-passes` crashed** with any value but 1 if used before `-find`. It also
@@ -266,13 +286,15 @@ above. These problems in the Go version are fixed:
   groups, and put the groups of least concern first with `-reportbyconcern`.
   Their HTML was malformed and names were not escaped.
 - `-build` could give several groups the same name.
-- "Wrote N groups" gave the number of members.
 - Empty names in input files, and options such as `-sort` used before there were
   any groups, caused a crash.
 
 Other changes:
 
 - `-exact` is new.
+- `-t` uses all processors by default rather than one, and the output does not
+  depend on it.
+- There is no `-removesubsets`, as `-build`, `-merge` and `-prune` always do it.
 - Messages go to stderr, so `-verify -` writes only the report to stdout.
 - All options are checked before any are carried out.
 - Failing to write a file is an error, with a non-zero exit status.

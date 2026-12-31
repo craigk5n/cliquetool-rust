@@ -3,6 +3,7 @@
 
 use std::ffi::OsString;
 use std::io::Write;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use crate::report::{self, Format, Order};
@@ -31,6 +32,8 @@ Settings:
   -exact                 Make -find find every clique not inside a larger one,
                          ignoring -passes; fast for sparse graphs, but may
                          never finish for dense ones
+  -t, -threads N         Threads for -find to use (default is all processors);
+                         does not affect what is found
   -mergeparam RATIO      Overlap needed by -merge, up to 1.0 (default 0.6)
   -prefix NAME           Group name prefix for -rename (default cliquetool)
 
@@ -55,12 +58,20 @@ Other:
   -h, -help              Show this help
 ";
 
+/// Far more than is useful. Starting too many can crash the program.
+const MAX_THREADS: usize = 1024;
+
 #[derive(Debug, thiserror::Error)]
 pub enum CliError {
     #[error("{0}")]
     Usage(String),
     #[error(transparent)]
     Tool(#[from] crate::Error),
+    #[error("starting {threads} threads: {source}")]
+    Threads {
+        threads: NonZeroUsize,
+        source: rayon::ThreadPoolBuildError,
+    },
     #[error("writing to stdout: {0}")]
     Stdout(std::io::Error),
     #[error("writing report to {path}: {source}")]
@@ -84,6 +95,7 @@ enum Action {
     MinSize(usize),
     Passes(Passes),
     Exact,
+    Threads(NonZeroUsize),
     Prefix(String),
     MergeRatio(f64),
     LoadCsv(PathBuf),
@@ -169,6 +181,13 @@ fn parse_action(name: &str, args: &mut impl Iterator<Item = OsString>) -> Result
             limit => Passes::AtMost(limit.try_into().unwrap_or(u32::MAX)),
         }),
         "-exact" => Action::Exact,
+        "-t" | "-threads" => {
+            let threads: NonZeroUsize = parse_value(name, value("an integer")?)?;
+            if threads.get() > MAX_THREADS {
+                return usage(format!("option {name} must be at most {MAX_THREADS}"));
+            }
+            Action::Threads(threads)
+        }
         "-prefix" => Action::Prefix(parse_value(name, value("a string")?)?),
         "-i" | "-infile" => Action::LoadCsv(value("a filename")?.into()),
         "-loadgroupcsv" => Action::LoadGroups(value("a filename")?.into()),
@@ -213,6 +232,8 @@ struct Session {
     passes: Passes,
     /// Find every clique, whatever `passes` is.
     exact: bool,
+    /// All processors are used if this is not set.
+    threads: Option<NonZeroUsize>,
     prefix: String,
     merge_ratio: f64,
     format: Format,
@@ -230,6 +251,7 @@ impl Default for Session {
             min_size: 3,
             passes: Passes::AtMost(1),
             exact: false,
+            threads: None,
             prefix: "cliquetool".into(),
             merge_ratio: DEFAULT_MERGE_RATIO,
             format: Format::Markdown,
@@ -251,6 +273,7 @@ impl Session {
             Action::MinSize(size) => self.min_size = size,
             Action::Passes(passes) => self.passes = passes,
             Action::Exact => self.exact = true,
+            Action::Threads(threads) => self.threads = Some(threads),
             Action::Prefix(prefix) => self.prefix = prefix,
             Action::MergeRatio(ratio) => self.merge_ratio = ratio,
             Action::ReportFormat(format) => self.format = format,
@@ -261,11 +284,13 @@ impl Session {
             Action::LoadGroups(path) => self.load_groups(&path)?,
             Action::Find => {
                 let graph = self.graph("-find")?;
-                let groups = if self.exact {
-                    find_all_cliques(graph, self.min_size)
-                } else {
-                    find_cliques(graph, self.min_size, self.passes)
-                };
+                let groups = self.with_threads(|| {
+                    if self.exact {
+                        find_all_cliques(graph, self.min_size)
+                    } else {
+                        find_cliques(graph, self.min_size, self.passes)
+                    }
+                })?;
                 self.set_groups(groups);
             }
             Action::Build => {
@@ -301,6 +326,18 @@ impl Session {
             Action::Report(path) => self.report(&path)?,
         }
         Ok(())
+    }
+
+    /// Run something with the chosen number of threads.
+    fn with_threads<T: Send>(&self, run: impl FnOnce() -> T + Send) -> Result<T> {
+        let Some(threads) = self.threads else {
+            return Ok(run());
+        };
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads.get())
+            .build()
+            .map_err(|source| CliError::Threads { threads, source })?;
+        Ok(pool.install(run))
     }
 
     fn graph(&self, option: &str) -> Result<&Graph> {
@@ -443,6 +480,10 @@ mod tests {
             &["-minsize"],
             &["-minsize", "x"],
             &["-minsize", "-1"],
+            &["-t"],
+            &["-t", "0"],
+            &["-t", "1025"],
+            &["-threads", "-1"],
             &["-mergeparam", "70"],
             &["-mergeparam", "0"],
             &["-mergeparam", "NaN"],

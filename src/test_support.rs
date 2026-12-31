@@ -40,3 +40,28 @@ pub fn sorted(mut ids: Vec<NodeId>) -> Vec<NodeId> {
     ids.sort_unstable();
     ids
 }
+
+/// A graph with roughly `percent` of the possible links.
+pub fn random_graph(size: usize, percent: u32, state: &mut u32) -> Graph {
+    let mut graph = Graph::new();
+    for i in 0..size {
+        graph.add_node(&i.to_string());
+    }
+    for a in 0..size {
+        for b in 0..a {
+            *state = state.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            if (*state >> 16) % 100 < percent {
+                graph.add_link(a, b);
+            }
+        }
+    }
+    graph
+}
+
+pub fn with_threads<T: Send>(threads: usize, run: impl FnOnce() -> T + Send) -> T {
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()
+        .unwrap()
+        .install(run)
+}

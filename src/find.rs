@@ -1,5 +1,6 @@
-use crate::expand::{candidates, grow_clique};
+use crate::expand::candidates;
 use crate::group::{rename_groups, sort_by_size};
+use crate::grow::grow_cliques;
 use crate::progress::Progress;
 use crate::{Graph, Group, NodeId};
 
@@ -18,6 +19,8 @@ pub enum Passes {
 /// the way are still returned. This is not an exhaustive search. A clique can
 /// be missed when all its members belong to other cliques; extra passes look
 /// for those.
+///
+/// The search uses all processors, but the result is always the same.
 pub fn find_cliques(graph: &Graph, min_size: usize, passes: Passes) -> Vec<Group> {
     log::info!("Finding complete groups...");
     let first_pass = search_all_links(graph, min_size);
@@ -32,22 +35,16 @@ pub fn find_cliques(graph: &Graph, min_size: usize, passes: Passes) -> Vec<Group
 /// Grow a clique from every link of every node that could be in a clique of
 /// `min_size`.
 fn search_all_links(graph: &Graph, min_size: usize) -> Vec<Group> {
-    let progress = Progress::new(graph.len());
-    let mut found: Vec<Group> = Vec::new();
-    for id in graph.node_ids() {
-        // Each member of a clique of size n has at least n-1 links.
-        if graph.links(id).len() + 1 >= min_size {
-            for &linked in graph.links(id) {
-                if let Some(clique) = grow_clique(graph, vec![id, linked], &found) {
-                    // A lone link is only of interest if pairs were asked for.
-                    if clique.len() > 2 || min_size <= 2 {
-                        found.push(unnamed(clique));
-                    }
-                }
-            }
-        }
-        progress.step();
-    }
+    // Each member of a clique of size n has at least n-1 links.
+    let nodes: Vec<NodeId> = graph
+        .node_ids()
+        .filter(|&id| graph.links(id).len() + 1 >= min_size)
+        .collect();
+    let links_of = |&id: &NodeId| graph.links(id).iter().map(|&to| vec![id, to]).collect();
+    // A lone link is only of interest if pairs were asked for.
+    let keep = |clique: &[NodeId]| clique.len() > 2 || min_size <= 2;
+    let progress = Progress::new(nodes.len());
+    let found = grow_cliques(graph, &nodes, links_of, keep, Vec::new(), &progress);
     progress.finish("Find");
     found
 }
@@ -95,11 +92,8 @@ fn recheck_groups(graph: &Graph, groups: Vec<Group>, start: usize, pass: u32) ->
 
     let before = groups.len();
     let progress = Progress::new(to_check.len());
-    let mut found = groups;
-    for members in &to_check {
-        recheck_group(graph, members, &mut found);
-        progress.step();
-    }
+    let swaps = |members: &Vec<NodeId>| with_one_swapped(graph, members);
+    let found = grow_cliques(graph, &to_check, swaps, |_| true, groups, &progress);
     progress.finish("Recheck");
     log::debug!(
         "Found {} missing groups on pass {pass}",
@@ -108,9 +102,10 @@ fn recheck_groups(graph: &Graph, groups: Vec<Group>, start: usize, pass: u32) ->
     found
 }
 
-/// Swap out each member in turn for another node that links to all the rest,
-/// and see whether that leads to a new clique.
-fn recheck_group(graph: &Graph, members: &[NodeId], found: &mut Vec<Group>) {
+/// Swap out each member in turn for every other node that links to all the
+/// rest. Each result might lead to a new clique.
+fn with_one_swapped(graph: &Graph, members: &[NodeId]) -> Vec<Vec<NodeId>> {
+    let mut swapped = Vec::new();
     for &removed in members {
         let rest: Vec<NodeId> = members
             .iter()
@@ -118,26 +113,20 @@ fn recheck_group(graph: &Graph, members: &[NodeId], found: &mut Vec<Group>) {
             .filter(|&id| id != removed)
             .collect();
         for candidate in candidates(graph, &rest, rest.len()) {
-            if candidate.id == removed {
-                continue;
-            }
-            let seed: Vec<NodeId> = rest.iter().copied().chain([candidate.id]).collect();
-            if let Some(clique) = grow_clique(graph, seed, found) {
-                found.push(unnamed(clique));
+            if candidate.id != removed {
+                swapped.push(rest.iter().copied().chain([candidate.id]).collect());
             }
         }
     }
-}
-
-/// Cliques are named once all are found and sorted.
-fn unnamed(members: Vec<NodeId>) -> Group {
-    Group::new("", members)
+    swapped
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{graph_with_cliques, link_all, sorted};
+    use crate::expand::add_best;
+    use crate::group::contains_all;
+    use crate::test_support::{graph_with_cliques, link_all, random_graph, sorted, with_threads};
 
     fn member_sets(groups: &[Group]) -> Vec<Vec<NodeId>> {
         groups.iter().map(|g| sorted(g.members.clone())).collect()
@@ -202,7 +191,7 @@ mod tests {
             [2, 4, 5],
             [0, 3, 5],
         ]
-        .map(|t| unnamed(t.to_vec()))
+        .map(|t| Group::new("", t.to_vec()))
         .to_vec();
         let found = search_for_missed(&graph, outer, Passes::UntilDone);
         assert!(member_sets(&found).contains(&vec![0, 1, 2]));
@@ -213,5 +202,69 @@ mod tests {
     #[test]
     fn an_empty_graph_has_no_cliques() {
         assert!(find_cliques(&Graph::new(), 3, Passes::UntilDone).is_empty());
+    }
+
+    /// Finds cliques in the plainest way, one at a time.
+    fn find_one_at_a_time(graph: &Graph, min_size: usize, passes: u32) -> Vec<Group> {
+        fn grow(graph: &Graph, start: Vec<NodeId>, found: &mut Vec<Group>, smallest: usize) {
+            let mut clique = start;
+            let is_known =
+                |clique: &[NodeId]| found.iter().any(|g| contains_all(&g.members, clique));
+            while let Some(best) = candidates_in_order(graph, &clique) {
+                clique.push(best);
+                if is_known(&clique) {
+                    return;
+                }
+            }
+            if clique.len() >= smallest && !is_known(&clique) {
+                found.push(Group::new("", clique));
+            }
+        }
+        let mut found = Vec::new();
+        for id in graph.node_ids() {
+            if graph.links(id).len() + 1 >= min_size {
+                for &linked in graph.links(id) {
+                    grow(graph, vec![id, linked], &mut found, min_size.min(3));
+                }
+            }
+        }
+        let mut start = 0;
+        for _ in 1..passes {
+            let groups = found.clone();
+            let in_others = |id| groups.iter().filter(|g| g.members.contains(id)).count() > 1;
+            for group in &groups[start..] {
+                if group.members.iter().all(in_others) {
+                    for swapped in with_one_swapped(graph, &group.members) {
+                        grow(graph, swapped, &mut found, 0);
+                    }
+                }
+            }
+            start = groups.len();
+        }
+        rename_groups(sort_by_size(found), "cliquetoolDense")
+    }
+
+    fn candidates_in_order(graph: &Graph, clique: &[NodeId]) -> Option<NodeId> {
+        let grown = add_best(graph, clique.to_vec());
+        grown.get(clique.len()).copied()
+    }
+
+    #[test]
+    fn any_number_of_threads_finds_the_same_as_one_at_a_time() {
+        let mut state = 3;
+        for (size, percent) in [(12, 50), (40, 15), (40, 40), (60, 25), (30, 80)] {
+            for min_size in [0, 1, 2, 3, 5] {
+                let graph = random_graph(size, percent, &mut state);
+                for passes in 1..=3 {
+                    let expected = find_one_at_a_time(&graph, min_size, passes);
+                    for threads in [1, 2, 3, 8] {
+                        let found = with_threads(threads, || {
+                            find_cliques(&graph, min_size, Passes::AtMost(passes))
+                        });
+                        assert_eq!(found, expected, "{size} nodes, {threads} threads");
+                    }
+                }
+            }
+        }
     }
 }

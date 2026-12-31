@@ -326,3 +326,18 @@ fn exact_affects_only_a_later_find() {
     let groups = cliquetool::read_groups(Path::new(&csv), &graph(FOOTBALL)).unwrap();
     assert_eq!(groups.len(), 249);
 }
+
+#[test]
+fn the_number_of_threads_does_not_affect_the_output() {
+    let work = Workspace::new("threads");
+    for exact in [&[][..], &["-exact"]] {
+        let outputs = ["1", "2", "7"].map(|threads| {
+            let csv = work.path("cliques.csv");
+            let find = ["-t", threads, "-passes", "0", "-find", "-writecsv", &csv];
+            run_ok(&[&["-i", FOOTBALL, "-minsize", "5"], exact, &find].concat());
+            read(&csv)
+        });
+        assert!(!outputs[0].is_empty());
+        assert!(outputs.iter().all(|output| *output == outputs[0]));
+    }
+}
