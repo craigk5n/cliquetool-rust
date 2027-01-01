@@ -75,6 +75,46 @@ same however many there are.
 keeps smaller ones it comes across, which `-build` then uses, so the two can
 lead to different groups.
 
+### Finding the largest clique
+
+`-maxclique` finds just one of the largest cliques and prints its members, which
+is far faster than finding them all with `-find`:
+
+```
+target/release/cliquetool -dimacsinfile C1000.9.clq -timelimit 60 -maxclique
+```
+
+The search first looks for a large clique by changing one over and over (a
+[tabu search](https://en.wikipedia.org/wiki/Tabu_search)). It then goes through
+everything that could be larger, skipping whatever coloring shows cannot be. This
+second step is what proves the result, and it can take longer than anyone could
+wait. With `-timelimit`, you get the largest found by then, and a message that
+there may be a larger one. Without it, the result is the same for any number of
+threads. Loading the data does not count towards the limit.
+
+To save the clique, use `-writecsv` after it. That leaves out groups smaller than
+`-minsize`, which is 3 by default.
+
+Results for some of the [DIMACS graphs](#dimacs-benchmark-set), using 4 threads:
+
+| Graph | Largest found | Best known | |
+| --- | ---: | ---: | --- |
+| brock400_4 | 33 | 33 | proven within 1 minute |
+| DSJC1000.5 | 15 | 15 | proven within 1 minute |
+| gen400_p0.9_55 | 55 | 55 | proven within 1 minute |
+| p_hat700-3 | 62 | 62 | proven within 4 minutes |
+| brock800_4 | 26 | 26 | not proven in 5 minutes |
+| keller5 | 27 | 27 | not proven in 5 minutes |
+| C250.9 | 44 | 44 | not proven in 5 minutes |
+| hamming10-4 | 40 | 40 | found within 15 seconds |
+| C1000.9 | 68 | 68 | found within 15 seconds |
+| C2000.9 | 78 | 80 | after about 15 seconds |
+| C4000.5 | 17 | 18 | after about 30 seconds |
+
+The best known sizes are from
+[NPBench](https://dynaroars.github.io/npbench/clique.html) and the
+[DIMACS benchmark set](https://iridia.ulb.ac.be/~fmascia/maximum_clique/).
+
 ### Performance
 
 Time to find the cliques of 5 or more in the co-author data, which has 25,228
@@ -299,6 +339,7 @@ groups found by the example above. These problems in the Go version are fixed:
 Other changes:
 
 - `-exact` is new.
+- `-maxclique` prints only the names to stdout, and its messages to stderr.
 - `-t` uses all processors by default rather than one, and the output does not
   depend on it.
 - There is no `-removesubsets`, as `-build`, `-merge` and `-prune` always do it.

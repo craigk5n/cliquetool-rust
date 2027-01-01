@@ -5,12 +5,13 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use crate::report::{self, Format, Order};
 use crate::{
-    build_groups, find_all_cliques, find_cliques, merge_groups, prune_groups, read_csv_graph,
-    read_dimacs_graph, read_groups, rename_groups, sort_by_size, write_groups, Graph, Group,
-    GroupParams, Passes, DEFAULT_MERGE_RATIO,
+    build_groups, find_all_cliques, find_cliques, find_largest_clique, merge_groups, prune_groups,
+    read_csv_graph, read_dimacs_graph, read_groups, rename_groups, sort_by_size, write_groups,
+    Graph, Group, GroupParams, Passes, DEFAULT_MERGE_RATIO,
 };
 
 const USAGE: &str = "\
@@ -32,13 +33,16 @@ Settings:
   -exact                 Make -find find every clique not inside a larger one,
                          ignoring -passes; fast for sparse graphs, but may
                          never finish for dense ones
-  -t, -threads N         Threads for -find to use (default is all processors);
+  -t, -threads N         Threads for finding cliques (default is all processors);
                          does not affect what is found
+  -timelimit SECONDS     Longest time for -maxclique to take; it then uses the
+                         largest found so far (default is no limit)
   -mergeparam RATIO      Overlap needed by -merge, up to 1.0 (default 0.6)
   -prefix NAME           Group name prefix for -rename (default cliquetool)
 
 Actions:
   -f, -find              Find cliques
+  -maxclique             Find just one of the largest cliques, and print it
   -b, -build             Expand groups with nodes that meet the parameters
   -merge                 Merge overlapping groups
   -prune                 Remove members that do not meet the parameters
@@ -60,6 +64,9 @@ Other:
 
 /// Far more than is useful. Starting too many can crash the program.
 const MAX_THREADS: usize = 1024;
+
+/// About 30 years.
+const MAX_SECONDS: f64 = 1e9;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CliError {
@@ -96,6 +103,7 @@ enum Action {
     Passes(Passes),
     Exact,
     Threads(NonZeroUsize),
+    TimeLimit(Duration),
     Prefix(String),
     MergeRatio(f64),
     LoadCsv(PathBuf),
@@ -103,6 +111,7 @@ enum Action {
     LoadGroups(PathBuf),
     LoadParams(PathBuf),
     Find,
+    MaxClique,
     Build,
     Merge,
     Prune,
@@ -188,10 +197,20 @@ fn parse_action(name: &str, args: &mut impl Iterator<Item = OsString>) -> Result
             }
             Action::Threads(threads)
         }
+        "-timelimit" => {
+            let seconds: f64 = parse_value(name, value("a number of seconds")?)?;
+            if !(seconds > 0.0 && seconds <= MAX_SECONDS) {
+                return usage(format!(
+                    "option {name} must be above 0 and at most {MAX_SECONDS}"
+                ));
+            }
+            Action::TimeLimit(Duration::from_secs_f64(seconds))
+        }
         "-prefix" => Action::Prefix(parse_value(name, value("a string")?)?),
         "-i" | "-infile" => Action::LoadCsv(value("a filename")?.into()),
         "-loadgroupcsv" => Action::LoadGroups(value("a filename")?.into()),
         "-f" | "-find" => Action::Find,
+        "-maxclique" => Action::MaxClique,
         "-b" => Action::Build,
         "-p" => Action::LoadParams(value("a filename")?.into()),
         "-merge" => Action::Merge,
@@ -234,6 +253,8 @@ struct Session {
     exact: bool,
     /// All processors are used if this is not set.
     threads: Option<NonZeroUsize>,
+    /// How long -maxclique can take.
+    time_limit: Option<Duration>,
     prefix: String,
     merge_ratio: f64,
     format: Format,
@@ -252,6 +273,7 @@ impl Default for Session {
             passes: Passes::AtMost(1),
             exact: false,
             threads: None,
+            time_limit: None,
             prefix: "cliquetool".into(),
             merge_ratio: DEFAULT_MERGE_RATIO,
             format: Format::Markdown,
@@ -274,6 +296,7 @@ impl Session {
             Action::Passes(passes) => self.passes = passes,
             Action::Exact => self.exact = true,
             Action::Threads(threads) => self.threads = Some(threads),
+            Action::TimeLimit(limit) => self.time_limit = Some(limit),
             Action::Prefix(prefix) => self.prefix = prefix,
             Action::MergeRatio(ratio) => self.merge_ratio = ratio,
             Action::ReportFormat(format) => self.format = format,
@@ -293,6 +316,7 @@ impl Session {
                 })?;
                 self.set_groups(groups);
             }
+            Action::MaxClique => self.find_largest()?,
             Action::Build => {
                 let (graph, params) = (self.graph("-build")?, self.params("-build")?);
                 let groups = build_groups(graph, self.groups("-build")?.to_vec(), params);
@@ -325,6 +349,29 @@ impl Session {
             }
             Action::Report(path) => self.report(&path)?,
         }
+        Ok(())
+    }
+
+    /// Find the largest clique and print the names of its members.
+    fn find_largest(&mut self) -> Result<()> {
+        let graph = self.graph("-maxclique")?;
+        let largest = self.with_threads(|| find_largest_clique(graph, self.time_limit))?;
+        let size = largest.members.len();
+        if largest.is_proven {
+            log::info!("The largest clique has {size} nodes.");
+        } else {
+            log::warn!("Out of time. The largest clique found has {size} nodes, but there may be a larger one.");
+        }
+        let names: Vec<&str> = largest.members.iter().map(|&id| graph.name(id)).collect();
+        print(&(names.join("\n") + "\n"))?;
+        if !self.groups.is_empty() {
+            log::warn!(
+                "Warning: discarding previously found {} groups",
+                self.groups.len()
+            );
+        }
+        self.groups = vec![Group::new("cliquetoolMax", largest.members)];
+        self.unsaved = false;
         Ok(())
     }
 
@@ -483,6 +530,10 @@ mod tests {
             &["-t"],
             &["-t", "0"],
             &["-t", "1025"],
+            &["-timelimit", "0"],
+            &["-timelimit", "-1"],
+            &["-timelimit", "NaN"],
+            &["-timelimit", "x"],
             &["-threads", "-1"],
             &["-mergeparam", "70"],
             &["-mergeparam", "0"],

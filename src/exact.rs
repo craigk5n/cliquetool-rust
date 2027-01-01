@@ -50,7 +50,7 @@ pub fn find_all_cliques(graph: &Graph, min_size: usize) -> Vec<Group> {
 
 /// Order nodes by repeatedly taking the one with the fewest links to those not
 /// yet taken. This leaves few later nodes to try for each, even for hubs.
-fn fewest_links_first(graph: &Graph) -> Vec<NodeId> {
+pub(crate) fn fewest_links_first(graph: &Graph) -> Vec<NodeId> {
     let mut remaining: Vec<usize> = graph.node_ids().map(|id| graph.links(id).len()).collect();
     let most = remaining.iter().copied().max().unwrap_or(0);
     // Nodes by number of remaining links. A node is added again each time its

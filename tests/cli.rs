@@ -341,3 +341,35 @@ fn the_number_of_threads_does_not_affect_the_output() {
         assert!(outputs.iter().all(|output| *output == outputs[0]));
     }
 }
+
+#[test]
+fn the_largest_clique_is_printed_and_can_be_written() {
+    let work = Workspace::new("largest");
+    let csv = work.path("largest.csv");
+    let output = run_ok(&["-i", SUBCOMMITTEES, "-maxclique", "-writecsv", &csv]);
+    let text = stderr(&output);
+    assert!(text.contains("The largest clique has 50 nodes."), "{text}");
+    assert!(!text.contains("Warning"), "{text}");
+    let graph = graph(SUBCOMMITTEES);
+    let groups = cliquetool::read_groups(Path::new(&csv), &graph).unwrap();
+    assert_eq!(groups.len(), 1);
+    let names: Vec<&str> = groups[0].members.iter().map(|&id| graph.name(id)).collect();
+    let printed = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(printed.lines().collect::<Vec<_>>(), names);
+    assert_eq!(names.len(), 50);
+}
+
+#[test]
+fn a_time_limit_stops_looking_for_the_largest_clique() {
+    let work = Workspace::new("timelimit");
+    // Most pairs are linked, which makes this slow to search in full.
+    let links: String = (0..400)
+        .flat_map(|a| (0..a).map(move |b| (a, b)))
+        .filter(|(a, b)| (a * a + b * 7 + a * b) % 11 != 0)
+        .map(|(a, b)| format!("e {a} {b}\n"))
+        .collect();
+    let file = work.write("dense.clq", &links);
+    let output = run_ok(&["-dimacs", &file, "-timelimit", "0.01", "-maxclique"]);
+    assert!(stderr(&output).contains("there may be a larger one"));
+    assert!(!output.stdout.is_empty());
+}
