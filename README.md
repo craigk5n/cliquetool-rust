@@ -61,8 +61,8 @@ listed separately. The number found in the sample data:
 | Football (5) | 249 | 379 | 381 |
 | Co-authors (5) | 5,215 | 5,953 | 6,460 |
 
-`-exact` is also much faster for sparse graphs like these: under a second for
-the co-authors, rather than 8 seconds for one pass. However, a dense graph can
+`-exact` takes about as long as one pass for sparse graphs like these, and a
+fraction of a second for any of them. However, a dense graph can
 have so many cliques that finding them all takes too long or runs out of memory.
 A random graph of 800 nodes with 30% of the possible links has 5.4 million of 5
 or more nodes.
@@ -82,18 +82,25 @@ nodes and 139,818 links:
 
 | Version | 1 thread | 2 threads | 4 threads | Cliques found |
 | --- | ---: | ---: | ---: | ---: |
-| Go | 31.5 s | 28.2 s | 22.6 s | 5,151 to 5,168 |
-| Rust | 13.7 s | 10.2 s | 8.4 s | 5,215 |
-| Rust with `-exact` | | | 0.2 s | 6,460 |
+| Go | 0.58 s | 0.57 s | 0.58 s | 5,150 |
+| Rust | 0.24 s | 0.22 s | 0.24 s | 5,215 |
+| Rust with `-exact` | 0.22 s | | 0.13 s | 6,460 |
 
-These are averages of two runs, including loading the data and writing the
-results, on a laptop processor with 2 cores and 4 hardware threads (Intel
-i5-7260U) that was also doing other work. Treat small differences as noise. The
-Go version was commit `cb4b8eb`. With more than one thread, the number it finds
-varies from run to run.
+These are medians of seven runs, or five with `-exact`, including loading the data
+and writing the results, on a laptop processor with 2 cores and 4 hardware threads
+(Intel i5-7260U) that was also doing other work. Treat small differences as noise.
+More threads make little difference because so little of the time is spent
+searching.
 
-Most of the gain from `-exact` is from using a better algorithm, not from the
-language.
+Before the following changes, one thread took 14 seconds in Rust and 30 in Go.
+They do not affect which cliques the Rust version finds. The Go version used to
+find slightly different ones, depending on the number of threads.
+
+- An index of the groups that each node is in makes it quick to check if a clique
+  is part of one already found. Before, that meant looking at every group.
+- The links between the neighbors of a node are stored as bits. Adding a node to a
+  clique then only narrows down the candidates for the next one, rather than
+  counting all their links again.
 
 ### Group parameters
 

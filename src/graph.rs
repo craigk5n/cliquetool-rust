@@ -1,7 +1,32 @@
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
 
 /// Index of a node within its [`Graph`].
 pub type NodeId = usize;
+
+/// A hash for node ids that is much faster than the standard one, which is
+/// designed to resist input chosen to make it slow. Ids are not chosen by the
+/// input; they are numbered from 0.
+#[derive(Debug, Clone, Default)]
+struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_usize(usize::from(byte));
+        }
+    }
+
+    fn write_usize(&mut self, id: usize) {
+        // Any large odd number with no pattern to its bits will do.
+        self.0 = (self.0 ^ id as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+
+    fn finish(&self) -> u64 {
+        // Hash tables use the lowest bits most, but the highest are the best.
+        self.0.rotate_left(32)
+    }
+}
 
 #[derive(Debug, Clone)]
 struct Node {
@@ -9,7 +34,7 @@ struct Node {
     /// Linked nodes in the order the links were added.
     links: Vec<NodeId>,
     /// Same contents as `links`, for constant-time lookups.
-    link_set: HashSet<NodeId>,
+    link_set: HashSet<NodeId, BuildHasherDefault<IdHasher>>,
 }
 
 /// An undirected graph of named nodes.
@@ -47,7 +72,7 @@ impl Graph {
         self.nodes.push(Node {
             name: name.to_owned(),
             links: Vec::new(),
-            link_set: HashSet::new(),
+            link_set: HashSet::default(),
         });
         self.ids_by_name.insert(name.to_owned(), id);
         id

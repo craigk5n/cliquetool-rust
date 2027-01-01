@@ -18,6 +18,35 @@ pub(crate) struct Candidate {
 /// Those with the most links come first; of those, the ones with the fewest
 /// links overall, since more of their links are to this group.
 pub(crate) fn candidates(graph: &Graph, members: &[NodeId], min_links: usize) -> Vec<Candidate> {
+    let mut found = if min_links == members.len() {
+        linked_to_all(graph, members)
+    } else {
+        count_links(graph, members)
+    };
+    found.retain(|c| c.group_links >= min_links);
+    found.sort_by_key(|c| (Reverse(c.group_links), graph.links(c.id).len()));
+    found
+}
+
+/// The nodes that link to every member. Each links to the first one, so those
+/// are the only ones to try.
+fn linked_to_all(graph: &Graph, members: &[NodeId]) -> Vec<Candidate> {
+    let Some((&first, rest)) = members.split_first() else {
+        return Vec::new();
+    };
+    graph
+        .links(first)
+        .iter()
+        .filter(|&&id| rest.iter().all(|&member| graph.are_linked(member, id)))
+        .map(|&id| Candidate {
+            id,
+            group_links: members.len(),
+        })
+        .collect()
+}
+
+/// The nodes outside the group that link to any member, in the order found.
+fn count_links(graph: &Graph, members: &[NodeId]) -> Vec<Candidate> {
     let member_set: HashSet<NodeId> = members.iter().copied().collect();
     let mut positions: HashMap<NodeId, usize> = HashMap::new();
     let mut found: Vec<Candidate> = Vec::new();
@@ -33,8 +62,6 @@ pub(crate) fn candidates(graph: &Graph, members: &[NodeId], min_links: usize) ->
             found[position].group_links += 1;
         }
     }
-    found.retain(|c| c.group_links >= min_links);
-    found.sort_by_key(|c| (Reverse(c.group_links), graph.links(c.id).len()));
     found
 }
 
@@ -52,6 +79,7 @@ fn ranked_candidates(graph: &Graph, members: &[NodeId], min_links: usize) -> Vec
 }
 
 /// Add the best candidate to a clique, if there is one.
+#[cfg(test)]
 pub(crate) fn add_best(graph: &Graph, mut clique: Vec<NodeId>) -> Vec<NodeId> {
     clique.extend(best_candidate(graph, &clique));
     clique
