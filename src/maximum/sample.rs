@@ -9,13 +9,62 @@
 //! problem" by Wu, Hao and Glover (2012).
 
 use super::bits::{for_each_bit, Matrix};
-use super::Deadline;
 
 /// Start again from another node after this many steps with no improvement.
 const MAX_IDLE_STEPS: u64 = 10_000;
 /// How many steps a removed node must stay out for, at least.
 const MIN_TABU_STEPS: u64 = 7;
-const STEPS_PER_TIME_CHECK: u64 = 1024;
+const STEPS_PER_CHECK: u64 = 1024;
+
+/// Listing the nodes that each is not linked to is about twice as fast for dense
+/// graphs, but needs more memory. At this limit, it could be 64 MB.
+const MAX_LISTED: usize = 4096;
+
+/// The nodes that each node is not linked to. Samples can share this.
+pub struct Unlinked<'a> {
+    matrix: &'a Matrix,
+    /// Those for each node, in order. This is empty if there are too many nodes.
+    lists: Vec<Vec<u32>>,
+}
+
+impl<'a> Unlinked<'a> {
+    pub fn new(matrix: &'a Matrix) -> Self {
+        Self::with_limit(matrix, MAX_LISTED)
+    }
+
+    fn with_limit(matrix: &'a Matrix, max_listed: usize) -> Self {
+        let mut unlinked = Self {
+            matrix,
+            lists: Vec::new(),
+        };
+        if matrix.len() <= max_listed {
+            let list = |node| {
+                let mut others = Vec::new();
+                unlinked.visit_bits(node, |other| others.push(other as u32));
+                others
+            };
+            unlinked.lists = (0..matrix.len()).map(list).collect();
+        }
+        unlinked
+    }
+
+    fn visit_bits(&self, node: usize, mut visit: impl FnMut(usize)) {
+        let row = self.matrix.row(node).iter().map(|word| !word);
+        for_each_bit(row, |other| {
+            if other != node && other < self.matrix.len() {
+                visit(other);
+            }
+        });
+    }
+
+    /// Call `visit` for each node that `node` is not linked to, in order.
+    fn for_each(&self, node: usize, mut visit: impl FnMut(usize)) {
+        match self.lists.get(node) {
+            Some(list) => list.iter().for_each(|&other| visit(other as usize)),
+            None => self.visit_bits(node, visit),
+        }
+    }
+}
 
 /// Random numbers that are the same each time (xorshift64*).
 struct Random(u64);
@@ -63,7 +112,7 @@ impl Choices {
 
 /// A clique being changed, and how every other node relates to it.
 struct Walk<'a> {
-    matrix: &'a Matrix,
+    unlinked: &'a Unlinked<'a>,
     clique: Choices,
     /// Nodes that link to all of the clique.
     addable: Choices,
@@ -82,10 +131,10 @@ struct Walk<'a> {
 }
 
 impl<'a> Walk<'a> {
-    fn new(matrix: &'a Matrix, seed: u64) -> Self {
-        let size = matrix.len();
+    fn new(unlinked: &'a Unlinked, seed: u64) -> Self {
+        let size = unlinked.matrix.len();
         Self {
-            matrix,
+            unlinked,
             clique: Choices::new(Vec::new(), size),
             addable: Choices::new((0..size as u32).collect(), size),
             swappable: Choices::new(Vec::new(), size),
@@ -101,13 +150,9 @@ impl<'a> Walk<'a> {
     fn add(&mut self, node: usize) {
         self.addable.remove(node);
         self.clique.insert(node);
-        let row = self.matrix.row(node).iter().map(|word| !word);
-        let mut unlinked = 0;
-        for_each_bit(row, |other| {
-            if other == node || other >= self.missing.len() {
-                return;
-            }
-            unlinked += 1;
+        let mut count = 0;
+        self.unlinked.for_each(node, |other| {
+            count += 1;
             self.missing[other] += 1;
             self.missing_members[other] ^= node as u32;
             match self.missing[other] {
@@ -119,19 +164,15 @@ impl<'a> Walk<'a> {
                 _ => {}
             }
         });
-        self.work += unlinked + self.matrix.words as u64;
+        self.work += count + self.unlinked.matrix.words as u64;
     }
 
     fn remove(&mut self, node: usize) {
         self.clique.remove(node);
         self.addable.insert(node);
-        let row = self.matrix.row(node).iter().map(|word| !word);
-        let mut unlinked = 0;
-        for_each_bit(row, |other| {
-            if other == node || other >= self.missing.len() {
-                return;
-            }
-            unlinked += 1;
+        let mut count = 0;
+        self.unlinked.for_each(node, |other| {
+            count += 1;
             self.missing[other] -= 1;
             self.missing_members[other] ^= node as u32;
             match self.missing[other] {
@@ -143,7 +184,7 @@ impl<'a> Walk<'a> {
                 _ => {}
             }
         });
-        self.work += unlinked + self.matrix.words as u64;
+        self.work += count + self.unlinked.matrix.words as u64;
     }
 
     /// Choose one that is allowed now, starting the search from a random place.
@@ -183,26 +224,29 @@ impl<'a> Walk<'a> {
         while let Some(&node) = self.clique.items.last() {
             self.remove(node as usize);
         }
-        let node = self.random.below(self.matrix.len());
+        let node = self.random.below(self.missing.len());
         self.add(node);
     }
 }
 
-/// Look for a large clique until `max_work` nodes have been looked at, or one of
-/// `enough` nodes is found. A different `seed`, which must not be 0, gives a
-/// different search. Returns the numbers of its nodes in the matrix.
+/// Look for a large clique until `max_work` nodes have been looked at, one of
+/// `enough` nodes is found, or `should_stop` returns true. A different `seed`,
+/// which must not be 0, gives a different search. Calls `on_larger` with each
+/// clique that is larger than any before it, and returns the last. They have the
+/// numbers of the nodes in the matrix.
 pub fn sample(
-    matrix: &Matrix,
+    unlinked: &Unlinked,
     seed: u64,
     max_work: u64,
     enough: usize,
-    deadline: &Deadline,
+    should_stop: impl Fn() -> bool,
+    mut on_larger: impl FnMut(&[u32]),
 ) -> Vec<u32> {
     let mut best = Vec::new();
-    if matrix.len() == 0 {
+    if unlinked.matrix.len() == 0 {
         return best;
     }
-    let mut walk = Walk::new(matrix, seed);
+    let mut walk = Walk::new(unlinked, seed);
     while walk.work < max_work && best.len() < enough {
         walk.restart();
         let mut largest = 0;
@@ -213,6 +257,7 @@ pub fn sample(
                 idle = 0;
                 if largest > best.len() {
                     best.clone_from(&walk.clique.items);
+                    on_larger(&best);
                     if largest >= enough {
                         break;
                     }
@@ -220,7 +265,7 @@ pub fn sample(
             }
             idle += 1;
             walk.change();
-            if walk.step.is_multiple_of(STEPS_PER_TIME_CHECK) && deadline.has_passed() {
+            if walk.step.is_multiple_of(STEPS_PER_CHECK) && should_stop() {
                 return best;
             }
         }
@@ -232,24 +277,40 @@ pub fn sample(
 mod tests {
     use super::*;
     use crate::test_support::random_graph;
+    use crate::Graph;
+
+    fn matrix_for(graph: &Graph) -> Matrix {
+        // Here, the part for each node has the same number as the node.
+        let later = |id| graph.links(id).iter().copied().filter(move |&b| b > id);
+        let later: Vec<Vec<usize>> = graph.node_ids().map(|id| later(id).collect()).collect();
+        let parts = graph.node_ids().collect();
+        Matrix::new(&later, parts, &mut vec![0; graph.len()])
+    }
+
+    /// The limit is only for speed and memory, so it must not change the result.
+    #[test]
+    fn the_same_cliques_are_found_with_or_without_lists() {
+        let graph = random_graph(150, 80, &mut 4);
+        let matrix = matrix_for(&graph);
+        let sizes_and_last = |max_listed| {
+            let unlinked = Unlinked::with_limit(&matrix, max_listed);
+            assert_eq!(unlinked.lists.is_empty(), max_listed < 150);
+            let mut sizes = Vec::new();
+            let on_larger = |clique: &[u32]| sizes.push(clique.len());
+            let last = sample(&unlinked, 9, 2_000_000, 150, || false, on_larger);
+            (sizes, last)
+        };
+        let listed = sizes_and_last(150);
+        assert_eq!(listed, sizes_and_last(149));
+        assert!(listed.0.is_sorted() && listed.0.last() == Some(&listed.1.len()));
+    }
 
     #[test]
     fn what_is_known_about_other_nodes_stays_correct() {
         let graph = random_graph(90, 70, &mut 3);
-        // Here, the part for each node has the same number as the node.
-        let later: Vec<Vec<usize>> = graph
-            .node_ids()
-            .map(|id| {
-                graph
-                    .links(id)
-                    .iter()
-                    .copied()
-                    .filter(|&b| b > id)
-                    .collect()
-            })
-            .collect();
-        let matrix = Matrix::new(&later, graph.node_ids().collect(), &mut vec![0; 90]);
-        let mut walk = Walk::new(&matrix, 1);
+        let matrix = matrix_for(&graph);
+        let unlinked = Unlinked::new(&matrix);
+        let mut walk = Walk::new(&unlinked, 1);
         for _ in 0..2000 {
             walk.change();
             let clique = &walk.clique.items;

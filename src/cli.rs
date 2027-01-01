@@ -5,13 +5,14 @@ use std::ffi::OsString;
 use std::io::Write;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::report::{self, Format, Order};
 use crate::{
-    build_groups, find_all_cliques, find_cliques, find_largest_clique, merge_groups, prune_groups,
-    read_csv_graph, read_dimacs_graph, read_groups, rename_groups, sort_by_size, write_groups,
-    Graph, Group, GroupParams, Passes, DEFAULT_MERGE_RATIO,
+    build_groups, find_all_cliques, find_cliques, find_largest_clique, hunt_for_clique,
+    merge_groups, prune_groups, read_csv_graph, read_dimacs_graph, read_groups, rename_groups,
+    sort_by_size, write_groups, Graph, Group, GroupParams, LargestClique, Passes,
+    DEFAULT_MERGE_RATIO,
 };
 
 const USAGE: &str = "\
@@ -43,6 +44,9 @@ Settings:
 Actions:
   -f, -find              Find cliques
   -maxclique             Find just one of the largest cliques, and print it
+  -huntclique SECONDS    Keep looking for as large a clique as possible for this
+                         long, and print the largest found; each run is different.
+                         With -v first, this shows each one as it is found
   -b, -build             Expand groups with nodes that meet the parameters
   -merge                 Merge overlapping groups
   -prune                 Remove members that do not meet the parameters
@@ -112,6 +116,7 @@ enum Action {
     LoadParams(PathBuf),
     Find,
     MaxClique,
+    HuntClique(Duration),
     Build,
     Merge,
     Prune,
@@ -197,20 +202,13 @@ fn parse_action(name: &str, args: &mut impl Iterator<Item = OsString>) -> Result
             }
             Action::Threads(threads)
         }
-        "-timelimit" => {
-            let seconds: f64 = parse_value(name, value("a number of seconds")?)?;
-            if !(seconds > 0.0 && seconds <= MAX_SECONDS) {
-                return usage(format!(
-                    "option {name} must be above 0 and at most {MAX_SECONDS}"
-                ));
-            }
-            Action::TimeLimit(Duration::from_secs_f64(seconds))
-        }
+        "-timelimit" => Action::TimeLimit(parse_time(name, value("a number of seconds")?)?),
         "-prefix" => Action::Prefix(parse_value(name, value("a string")?)?),
         "-i" | "-infile" => Action::LoadCsv(value("a filename")?.into()),
         "-loadgroupcsv" => Action::LoadGroups(value("a filename")?.into()),
         "-f" | "-find" => Action::Find,
         "-maxclique" => Action::MaxClique,
+        "-huntclique" => Action::HuntClique(parse_time(name, value("a number of seconds")?)?),
         "-b" => Action::Build,
         "-p" => Action::LoadParams(value("a filename")?.into()),
         "-merge" => Action::Merge,
@@ -243,6 +241,23 @@ fn parse_value<T: std::str::FromStr>(name: &str, value: OsString) -> Result<T> {
         Some(parsed) => Ok(parsed),
         None => usage(format!("invalid value for {name}: {}", value.display())),
     }
+}
+
+fn parse_time(name: &str, value: OsString) -> Result<Duration> {
+    let seconds: f64 = parse_value(name, value)?;
+    if !(seconds > 0.0 && seconds <= MAX_SECONDS) {
+        return usage(format!(
+            "option {name} must be above 0 and at most {MAX_SECONDS}"
+        ));
+    }
+    Ok(Duration::from_secs_f64(seconds))
+}
+
+/// A number that is different each time the program runs.
+fn new_seed() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    // Only the lowest bits matter, as the rest hardly change.
+    now.map_or(0, |since| since.as_nanos() as u64)
 }
 
 /// The settings and data that actions work on.
@@ -317,6 +332,7 @@ impl Session {
                 self.set_groups(groups);
             }
             Action::MaxClique => self.find_largest()?,
+            Action::HuntClique(time) => self.hunt(time)?,
             Action::Build => {
                 let (graph, params) = (self.graph("-build")?, self.params("-build")?);
                 let groups = build_groups(graph, self.groups("-build")?.to_vec(), params);
@@ -352,7 +368,7 @@ impl Session {
         Ok(())
     }
 
-    /// Find the largest clique and print the names of its members.
+    /// Find the largest clique.
     fn find_largest(&mut self) -> Result<()> {
         let graph = self.graph("-maxclique")?;
         let largest = self.with_threads(|| find_largest_clique(graph, self.time_limit))?;
@@ -362,6 +378,25 @@ impl Session {
         } else {
             log::warn!("Out of time. The largest clique found has {size} nodes, but there may be a larger one.");
         }
+        self.use_largest(largest)
+    }
+
+    /// Spend some time looking for as large a clique as possible.
+    fn hunt(&mut self, time: Duration) -> Result<()> {
+        let graph = self.graph("-huntclique")?;
+        let largest = self.with_threads(|| hunt_for_clique(graph, time, new_seed()))?;
+        let size = largest.members.len();
+        if largest.is_proven {
+            log::info!("The largest clique has {size} nodes.");
+        } else {
+            log::info!("The largest clique found has {size} nodes, but there may be a larger one.");
+        }
+        self.use_largest(largest)
+    }
+
+    /// Print the names of the members of a clique, and make it the only group.
+    fn use_largest(&mut self, largest: LargestClique) -> Result<()> {
+        let graph = self.graph("-maxclique")?;
         let names: Vec<&str> = largest.members.iter().map(|&id| graph.name(id)).collect();
         print(&(names.join("\n") + "\n"))?;
         if !self.groups.is_empty() {
@@ -534,6 +569,9 @@ mod tests {
             &["-timelimit", "-1"],
             &["-timelimit", "NaN"],
             &["-timelimit", "x"],
+            &["-huntclique"],
+            &["-huntclique", "0"],
+            &["-huntclique", "x"],
             &["-threads", "-1"],
             &["-mergeparam", "70"],
             &["-mergeparam", "0"],

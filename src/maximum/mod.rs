@@ -1,6 +1,7 @@
 //! Finding the largest clique.
 
 mod bits;
+mod hunt;
 mod prove;
 mod sample;
 
@@ -10,8 +11,9 @@ use std::time::{Duration, Instant};
 use rayon::prelude::*;
 
 use self::bits::Matrix;
+pub use self::hunt::hunt_for_clique;
 use self::prove::Search;
-use self::sample::sample;
+use self::sample::{sample, Unlinked};
 use crate::exact::fewest_links_first;
 use crate::progress::Progress;
 use crate::{Graph, NodeId};
@@ -76,9 +78,7 @@ pub fn find_largest_clique(graph: &Graph, time_limit: Option<Duration>) -> Large
     log::info!("Found a clique of {} nodes", sampled.len());
     let found = parts.improve(sampled, &deadline);
     let is_proven = !deadline.was_used() || found.len() >= parts.highest_most();
-    let mut members: Vec<NodeId> = found.iter().map(|&part| parts.order[part]).collect();
-    members.sort_unstable();
-    LargestClique { members, is_proven }
+    parts.largest_clique(&found, is_proven)
 }
 
 /// A graph split into a part for each node: the later nodes that it links to, in
@@ -129,17 +129,39 @@ impl<'a> Parts<'a> {
             .unwrap_or(0)
     }
 
+    fn names(&self, parts: &[usize]) -> Vec<&str> {
+        let name = |&part: &usize| self.graph.name(self.order[part]);
+        parts.iter().map(name).collect()
+    }
+
+    fn largest_clique(&self, parts: &[usize], is_proven: bool) -> LargestClique {
+        let mut members: Vec<NodeId> = parts.iter().map(|&part| self.order[part]).collect();
+        members.sort_unstable();
+        LargestClique { members, is_proven }
+    }
+
     fn are_linked(&self, a: usize, b: usize) -> bool {
         self.graph.are_linked(self.order[a], self.order[b])
+    }
+
+    /// Every part, starting with those that could have the largest cliques.
+    fn largest_first(&self) -> Vec<usize> {
+        let mut parts: Vec<usize> = (0..self.order.len()).collect();
+        parts.sort_by_key(|&part| std::cmp::Reverse(self.most(part)));
+        parts
+    }
+
+    /// The first node that could be in a clique of more than `size`. Anything
+    /// before it is not needed to find one.
+    fn first_needed(&self, size: usize) -> Option<usize> {
+        (0..self.order.len()).find(|&part| self.most(part) > size)
     }
 
     /// Grow a clique from each node by adding the last one that links to it all.
     /// This is fast, and is often enough for sparse graphs.
     fn grow_simply(&self, deadline: &Deadline) -> Vec<usize> {
         let mut best = Vec::new();
-        let mut parts: Vec<usize> = (0..self.order.len()).collect();
-        parts.sort_by_key(|&part| std::cmp::Reverse(self.most(part)));
-        for part in parts {
+        for part in self.largest_first() {
             // There must be something to return, even if time is already up.
             let must_stop = !best.is_empty() && deadline.has_passed();
             if self.most(part) <= best.len() || must_stop {
@@ -162,21 +184,33 @@ impl<'a> Parts<'a> {
         best
     }
 
+    /// The nodes that could be in a clique of more than `size`, or the last of
+    /// them if there are too many to sample. Returns None if there are none.
+    fn matrix_to_sample(&self, size: usize) -> Option<Matrix> {
+        let first = self.first_needed(size)?;
+        let first = first.max(self.order.len().saturating_sub(MAX_SAMPLED));
+        let parts = (first..self.order.len()).collect();
+        Some(Matrix::new(
+            &self.later,
+            parts,
+            &mut vec![0; self.order.len()],
+        ))
+    }
+
     fn sample(&self, deadline: &Deadline) -> Vec<usize> {
         let grown = self.grow_simply(deadline);
         let enough = self.highest_most();
-        // Anything before the first node that could be in a larger clique is
-        // not needed.
-        let Some(first) = (0..self.order.len()).find(|&part| self.most(part) > grown.len()) else {
+        let Some(matrix) = self.matrix_to_sample(grown.len()) else {
             return grown;
         };
-        let first = first.max(self.order.len().saturating_sub(MAX_SAMPLED));
-        let parts = (first..self.order.len()).collect();
-        let matrix = Matrix::new(&self.later, parts, &mut vec![0; self.order.len()]);
+        let unlinked = Unlinked::new(&matrix);
         let max_work = SAMPLE_WORK * (enough as u64).pow(2);
         let samples: Vec<Vec<u32>> = (1..=SAMPLES)
             .into_par_iter()
-            .map(|seed| sample(&matrix, seed, max_work, enough, deadline))
+            .map(|seed| {
+                let should_stop = || deadline.has_passed();
+                sample(&unlinked, seed, max_work, enough, should_stop, |_| {})
+            })
             .collect();
         let mut best = grown;
         for sample in samples {

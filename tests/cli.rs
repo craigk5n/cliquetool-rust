@@ -373,3 +373,33 @@ fn a_time_limit_stops_looking_for_the_largest_clique() {
     assert!(stderr(&output).contains("there may be a larger one"));
     assert!(!output.stdout.is_empty());
 }
+
+#[test]
+fn hunting_for_a_clique_prints_it_and_can_write_it() {
+    let work = Workspace::new("hunt");
+    let csv = work.path("hunted.csv");
+    let output = run_ok(&[
+        "-v",
+        "-i",
+        SUBCOMMITTEES,
+        "-huntclique",
+        "0.2",
+        "-writecsv",
+        &csv,
+    ]);
+    let text = stderr(&output);
+    assert!(text.contains("there may be a larger one"), "{text}");
+    assert!(!text.contains("Warning"), "{text}");
+    // These names have spaces and commas in them.
+    let mut logged = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("Its nodes are:\t"));
+    assert_eq!(logged.next_back().unwrap().split('\t').count(), 50);
+    let graph = graph(SUBCOMMITTEES);
+    let groups = cliquetool::read_groups(Path::new(&csv), &graph).unwrap();
+    let names: Vec<&str> = groups[0].members.iter().map(|&id| graph.name(id)).collect();
+    let printed = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(printed.lines().collect::<Vec<_>>(), names);
+    let largest = cliquetool::find_largest_clique(&graph, None).members;
+    assert_eq!(names.len(), largest.len());
+}

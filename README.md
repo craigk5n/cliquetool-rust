@@ -115,6 +115,22 @@ The best known sizes are from
 [NPBench](https://dynaroars.github.io/npbench/clique.html) and the
 [DIMACS benchmark set](https://iridia.ulb.ac.be/~fmascia/maximum_clique/).
 
+### Hunting for a larger clique
+
+When a graph is too hard to search in full, `-huntclique` spends all the time you
+give it looking for as large a clique as possible, without trying to prove
+anything:
+
+```
+target/release/cliquetool -v -dimacsinfile C2000.9.clq -huntclique 3600
+```
+
+It uses only the first step of `-maxclique`, from different starting points on
+each thread, until time is up. Each run is different, so it can be worth running
+it again. It shows the size of each larger clique as it finds it. With `-v` first, it
+shows the members too, so you can stop it at any point. It suits large, dense graphs
+without much structure. For some others, such as MANN_a45, `-maxclique` finds more.
+
 ### Performance
 
 Time to find the cliques of 5 or more in the co-author data, which has 25,228
@@ -339,7 +355,8 @@ groups found by the example above. These problems in the Go version are fixed:
 Other changes:
 
 - `-exact` is new.
-- `-maxclique` prints only the names to stdout, and its messages to stderr.
+- `-maxclique` and `-huntclique` print only the names to stdout, and their messages to
+  stderr.
 - `-t` uses all processors by default rather than one, and the output does not
   depend on it.
 - There is no `-removesubsets`, as `-build`, `-merge` and `-prune` always do it.
